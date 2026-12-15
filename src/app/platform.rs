@@ -43,6 +43,9 @@ mod native {
         ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.to_owned()));
     }
 
+    /// Closing the window is handled by the app itself.
+    pub fn warn_before_leaving(_unsaved: bool) {}
+
     pub fn spawn(future: impl Future<Output = ()> + Send + 'static) {
         std::thread::spawn(move || pollster::block_on(future));
     }
@@ -167,6 +170,20 @@ mod web {
         if let Some(document) = web_sys::window().and_then(|window| window.document()) {
             document.set_title(title);
         }
+    }
+
+    /// Have the browser ask before the tab is closed with unsaved changes.
+    pub fn warn_before_leaving(unsaved: bool) {
+        let Some(window) = web_sys::window() else {
+            return;
+        };
+        let handler = if unsaved {
+            js_sys::Function::new_with_args("event", "event.preventDefault(); return '';").into()
+        } else {
+            wasm_bindgen::JsValue::NULL
+        };
+        // Nothing to do about it if the browser refuses.
+        let _ignored = js_sys::Reflect::set(&window, &"onbeforeunload".into(), &handler);
     }
 
     pub fn spawn(future: impl Future<Output = ()> + 'static) {

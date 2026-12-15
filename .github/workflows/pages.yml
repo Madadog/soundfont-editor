@@ -31,7 +31,18 @@ jobs:
     outputs:
       enabled: ${{ steps.pages.outputs.enabled }}
     steps:
-      - uses: actions/checkout@v5
+      # actions/checkout cannot fetch from repositories that use SHA-256
+      # object names, as this one does, so the checkout is done by hand.
+      - name: Check out
+        shell: bash
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          auth="$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')"
+          git init --quiet --object-format=sha256 .
+          git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}"
+          git -c "http.extraheader=AUTHORIZATION: basic ${auth}" fetch --quiet --depth=1 origin "${GITHUB_SHA}"
+          git checkout --quiet --detach FETCH_HEAD
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: wasm32-unknown-unknown

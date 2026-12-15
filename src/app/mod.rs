@@ -1300,6 +1300,7 @@ impl eframe::App for App {
         );
         if title != self.title {
             platform::set_title(&ctx, &title);
+            platform::warn_before_leaving(self.modified);
             self.title = title;
         }
     }
