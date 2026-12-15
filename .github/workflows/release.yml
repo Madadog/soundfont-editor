@@ -1,20 +1,32 @@
 name: Release
 
-# Pushing a tag like v1.2.3 builds the app for Linux, Windows and macOS and
-# publishes the downloads as a GitHub release. Running it by hand only builds,
-# and keeps the downloads as artifacts of the run.
+# Builds the app for Linux, Windows and macOS and publishes the downloads as a
+# GitHub release. There are two ways to start it:
+#
+# - push a tag like v1.2.3, or
+# - run it by hand from the Actions tab and fill in the version. The tag is
+#   then created for you, on the commit the workflow runs on.
+#
+# Run by hand without a version, it only builds, and keeps the downloads as
+# artifacts of the run.
 
 on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      version:
+        description: Version to publish, like v1.2.3. Leave empty to only build.
+        required: false
+        type: string
 
 permissions:
   contents: read
 
 env:
   CARGO_TERM_COLOR: always
-  NAME: soundfont-editor-${{ github.ref_type == 'tag' && github.ref_name || 'dev' }}
+  VERSION: ${{ github.ref_type == 'tag' && github.ref_name || inputs.version }}
+  NAME: soundfont-editor-${{ github.ref_type == 'tag' && github.ref_name || inputs.version || 'dev' }}
 
 jobs:
   build:
@@ -34,6 +46,13 @@ jobs:
             os: macos-latest
             targets: aarch64-apple-darwin,x86_64-apple-darwin
     steps:
+      - name: Check the version
+        shell: bash
+        run: |
+          if [ -n "$VERSION" ] && ! echo "$VERSION" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.]+)?$'; then
+            echo "::error::\"$VERSION\" does not look like a version. Use something like v1.2.3."
+            exit 1
+          fi
       # actions/checkout cannot fetch from repositories that use SHA-256
       # object names, as this one does, so the checkout is done by hand.
       - name: Check out
@@ -116,7 +135,7 @@ jobs:
   publish:
     name: Publish the release
     needs: build
-    if: github.ref_type == 'tag'
+    if: github.ref_type == 'tag' || inputs.version != ''
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -129,7 +148,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" downloads/* \
-            --repo "$GITHUB_REPOSITORY" \
-            --title "SoundFont Editor $GITHUB_REF_NAME" \
-            --generate-notes
+          if gh release view "$VERSION" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            # The release was already made by hand: add the downloads to it.
+            gh release upload "$VERSION" downloads/* --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$VERSION" downloads/* \
+              --repo "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" \
+              --title "SoundFont Editor $VERSION" \
+              --generate-notes
+          fi

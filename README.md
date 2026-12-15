@@ -113,8 +113,10 @@ cargo test
 
 ## Releasing
 
-- Pushing a tag such as `v0.1.0` runs the *Release* workflow, which builds the
-  Linux, Windows and macOS downloads and publishes them as a GitHub release.
+- The *Release* workflow builds the Linux, Windows and macOS downloads and
+  publishes them as a GitHub release. Start it by pushing a tag such as
+  `v0.1.0`, or from the *Actions* tab: choose *Release*, *Run workflow*, and
+  fill in the version. The tag is then created for you.
 - Every push to the default branch runs the *Web version* workflow, which
   publishes the web build on GitHub Pages. This needs a one-time setup: in the
   repository settings under *Pages*, set the source to *GitHub Actions*.
