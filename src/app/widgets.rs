@@ -121,6 +121,21 @@ pub fn value_range(def: &Def, level: Level) -> (i16, i16) {
     }
 }
 
+/// What a generator does, for a tooltip.
+pub fn help(def: &Def, level: Level) -> String {
+    let mut text = g::help(def.id).to_owned();
+    if level == Level::Preset && !def.instrument_only {
+        text.push_str(match def.unit {
+            Unit::Timecents | Unit::Frequency => {
+                "\n\nIn a preset this multiplies what the instrument says: ×2 doubles it, \
+                 ×0.5 halves it."
+            }
+            _ => "\n\nIn a preset this is added to what the instrument says.",
+        });
+    }
+    text
+}
+
 fn drag_speed(def: &Def) -> f64 {
     match def.unit {
         Unit::Timecents | Unit::Frequency => 12.0,

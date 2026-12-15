@@ -97,6 +97,12 @@ impl SampleData {
         Self::from_i16(Vec::new())
     }
 
+    /// A number that tells this audio apart from any other that is alive.
+    /// Never 0.
+    pub fn id(&self) -> usize {
+        Arc::as_ptr(&self.0) as usize
+    }
+
     /// Length in frames.
     pub fn frames(&self) -> usize {
         self.0.frames

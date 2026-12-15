@@ -592,6 +592,126 @@ pub mod generator {
         ),
     ];
 
+    /// A sentence or two on what a generator does, for tooltips.
+    pub fn help(id: u16) -> &'static str {
+        match id {
+            OVERRIDING_ROOT_KEY => {
+                "The key at which the sample plays at its recorded pitch. \
+                 Leave it unset to use the root key of the sample itself."
+            }
+            COARSE_TUNE => "Transposes the zone in semitones.",
+            FINE_TUNE => "Fine tuning in cents (hundredths of a semitone).",
+            SCALE_TUNING => {
+                "How much the pitch changes from one key to the next. 100 is normal, \
+                 0 plays every key at the same pitch (useful for drums and effects)."
+            }
+            INITIAL_ATTENUATION => {
+                "Makes the zone quieter by this much. 0 dB is full volume. \
+                 Most players apply only 40 % of the value, as the original hardware did."
+            }
+            PAN => "Position between the speakers: −50 % is hard left, +50 % is hard right.",
+            SAMPLE_MODES => {
+                "Whether the sample loops while a key is held. \"Loop, then release\" \
+                 leaves the loop when the key is let go and plays on to the end of the sample."
+            }
+            EXCLUSIVE_CLASS => {
+                "Zones with the same class (other than 0) cut each other off within a preset. \
+                 Used so that a closed hi-hat silences an open one."
+            }
+            KEYNUM => {
+                "Plays as if this key was pressed, whatever key is played. \
+                 Affects envelope key scaling, not which zone is chosen."
+            }
+            VELOCITY => "Plays as if the key was struck this hard, whatever the real velocity.",
+            DELAY_VOL_ENV => "Time between pressing the key and the sound starting to fade in.",
+            ATTACK_VOL_ENV => "How long the sound takes to fade in to full volume.",
+            HOLD_VOL_ENV => "How long the sound stays at full volume before it starts to decay.",
+            DECAY_VOL_ENV => {
+                "How long the volume takes to fall to the sustain level. \
+                 The time given is for a full fall to silence."
+            }
+            SUSTAIN_VOL_ENV => {
+                "How far below full volume the sound settles while the key is held. \
+                 0 dB keeps it at full volume, 100 dB or more lets it die away."
+            }
+            RELEASE_VOL_ENV => "How long the sound takes to fade out after the key is let go.",
+            KEYNUM_TO_VOL_ENV_HOLD => {
+                "Shortens the hold time towards higher keys (and lengthens it towards lower ones). \
+                 In timecents per key away from middle C; 100 halves the time every octave."
+            }
+            KEYNUM_TO_VOL_ENV_DECAY => {
+                "Shortens the decay time towards higher keys, as on a real piano. \
+                 In timecents per key away from middle C; 100 halves the time every octave."
+            }
+            INITIAL_FILTER_FC => {
+                "Frequencies above this are filtered out, which makes the sound duller. \
+                 At the maximum the filter is off."
+            }
+            INITIAL_FILTER_Q => {
+                "Emphasis right at the cutoff frequency, for a nasal or whistling tone."
+            }
+            DELAY_MOD_ENV => "Time before the modulation envelope starts to rise.",
+            ATTACK_MOD_ENV => "How long the modulation envelope takes to reach its peak.",
+            HOLD_MOD_ENV => "How long the modulation envelope stays at its peak.",
+            DECAY_MOD_ENV => "How long the modulation envelope takes to fall to its sustain level.",
+            SUSTAIN_MOD_ENV => {
+                "How far the modulation envelope falls while the key is held: \
+                 0 % stays at the peak, 100 % falls all the way back."
+            }
+            RELEASE_MOD_ENV => {
+                "How long the modulation envelope takes to fall back after the key is let go."
+            }
+            KEYNUM_TO_MOD_ENV_HOLD => {
+                "Shortens the modulation envelope's hold time towards higher keys. \
+                 In timecents per key away from middle C."
+            }
+            KEYNUM_TO_MOD_ENV_DECAY => {
+                "Shortens the modulation envelope's decay time towards higher keys. \
+                 In timecents per key away from middle C."
+            }
+            MOD_ENV_TO_PITCH => "How far the modulation envelope bends the pitch at its peak.",
+            MOD_ENV_TO_FILTER_FC => {
+                "How far the modulation envelope moves the filter cutoff at its peak. \
+                 Typical for sounds that start bright and turn mellow."
+            }
+            DELAY_MOD_LFO => "Time before the modulation LFO (a slow wobble) sets in.",
+            FREQ_MOD_LFO => "How fast the modulation LFO wobbles.",
+            MOD_LFO_TO_PITCH => "How far the modulation LFO bends the pitch up and down.",
+            MOD_LFO_TO_FILTER_FC => {
+                "How far the modulation LFO moves the filter cutoff, for a wah effect."
+            }
+            MOD_LFO_TO_VOLUME => "How much the modulation LFO changes the volume, for tremolo.",
+            DELAY_VIB_LFO => "Time before the vibrato sets in.",
+            FREQ_VIB_LFO => "How fast the vibrato is.",
+            VIB_LFO_TO_PITCH => "How far the vibrato bends the pitch up and down.",
+            CHORUS_EFFECTS_SEND => "How much of the sound goes to the player's chorus effect.",
+            REVERB_EFFECTS_SEND => "How much of the sound goes to the player's reverb effect.",
+            START_ADDRS_OFFSET => "Skips this many frames at the start of the sample.",
+            START_ADDRS_COARSE_OFFSET => {
+                "Skips 32768 times this many frames at the start of the sample."
+            }
+            END_ADDRS_OFFSET => {
+                "Stops this many frames before the end of the sample (a negative number)."
+            }
+            END_ADDRS_COARSE_OFFSET => {
+                "Stops 32768 times this many frames before the end of the sample (a negative number)."
+            }
+            STARTLOOP_ADDRS_OFFSET => {
+                "Moves the loop start of the sample by this many frames, for this zone only."
+            }
+            STARTLOOP_ADDRS_COARSE_OFFSET => {
+                "Moves the loop start of the sample by 32768 times this many frames, for this zone only."
+            }
+            ENDLOOP_ADDRS_OFFSET => {
+                "Moves the loop end of the sample by this many frames, for this zone only."
+            }
+            ENDLOOP_ADDRS_COARSE_OFFSET => {
+                "Moves the loop end of the sample by 32768 times this many frames, for this zone only."
+            }
+            _ => "",
+        }
+    }
+
     pub fn find(id: u16) -> Option<&'static Def> {
         DEFS.iter().find(|d| d.id == id)
     }
@@ -771,6 +891,23 @@ pub struct SoundFont {
     pub presets: Vec<Preset>,
 }
 
+/// Which samples and instruments a preset can reach. See [`SoundFont::usage`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Usage {
+    pub samples: Vec<bool>,
+    pub instruments: Vec<bool>,
+}
+
+impl Usage {
+    pub fn unused_samples(&self) -> usize {
+        self.samples.iter().filter(|used| !**used).count()
+    }
+
+    pub fn unused_instruments(&self) -> usize {
+        self.instruments.iter().filter(|used| !**used).count()
+    }
+}
+
 impl SoundFont {
     pub fn is_empty(&self) -> bool {
         self.samples.is_empty() && self.instruments.is_empty() && self.presets.is_empty()
@@ -834,50 +971,215 @@ impl SoundFont {
             .collect()
     }
 
-    /// Remove samples no instrument uses and instruments no preset uses.
-    /// Returns how many `(samples, instruments)` were removed.
-    pub fn remove_unused(&mut self) -> (usize, usize) {
-        let mut used = vec![false; self.instruments.len()];
+    /// What no preset can reach: instruments no preset uses, and samples
+    /// that are only used by such instruments or by nothing at all.
+    pub fn usage(&self) -> Usage {
+        let mut instruments = vec![false; self.instruments.len()];
         for preset in &self.presets {
             for zone in &preset.zones {
-                if let Some(u) = used.get_mut(zone.target) {
-                    *u = true;
+                if let Some(used) = instruments.get_mut(zone.target) {
+                    *used = true;
                 }
             }
         }
+        let mut samples = vec![false; self.samples.len()];
+        for (instrument, _) in self
+            .instruments
+            .iter()
+            .zip(&instruments)
+            .filter(|(_, used)| **used)
+        {
+            for zone in &instrument.zones {
+                if let Some(used) = samples.get_mut(zone.target) {
+                    *used = true;
+                }
+            }
+        }
+        // Both halves of a stereo pair are in use if either one is.
+        for index in 0..samples.len() {
+            if samples[index]
+                && let Some(link) = self.samples[index].link
+                && let Some(used) = samples.get_mut(link)
+            {
+                *used = true;
+            }
+        }
+        Usage {
+            samples,
+            instruments,
+        }
+    }
+
+    /// Remove samples and instruments no preset can reach.
+    /// Returns how many `(samples, instruments)` were removed.
+    pub fn remove_unused(&mut self) -> (usize, usize) {
+        let usage = self.usage();
         let mut removed_instruments = 0;
-        for index in (0..used.len()).rev() {
-            if !used[index] {
+        for index in (0..usage.instruments.len()).rev() {
+            if !usage.instruments[index] {
                 self.remove_instrument(index);
                 removed_instruments += 1;
             }
         }
-
-        let mut used = vec![false; self.samples.len()];
-        for inst in &self.instruments {
-            for zone in &inst.zones {
-                if let Some(u) = used.get_mut(zone.target) {
-                    *u = true;
-                }
-            }
-        }
-        // Keep both halves of a stereo pair if either one is used.
-        for index in 0..used.len() {
-            if used[index]
-                && let Some(link) = self.samples[index].link
-                && let Some(u) = used.get_mut(link)
-            {
-                *u = true;
-            }
-        }
         let mut removed_samples = 0;
-        for index in (0..used.len()).rev() {
-            if !used[index] {
+        for index in (0..usage.samples.len()).rev() {
+            if !usage.samples[index] {
                 self.remove_sample(index);
                 removed_samples += 1;
             }
         }
         (removed_samples, removed_instruments)
+    }
+
+    /// For every preset, another preset with the same bank and program (if
+    /// there is one). Players can only reach one of them.
+    pub fn preset_clashes(&self) -> Vec<Option<usize>> {
+        let mut first: std::collections::HashMap<(u16, u16), (usize, usize)> =
+            std::collections::HashMap::new();
+        for (index, preset) in self.presets.iter().enumerate() {
+            let entry = first
+                .entry((preset.bank, preset.program))
+                .or_insert((index, index));
+            if entry.0 != index && entry.1 == entry.0 {
+                entry.1 = index;
+            }
+        }
+        self.presets
+            .iter()
+            .enumerate()
+            .map(|(index, preset)| {
+                let (a, b) = first[&(preset.bank, preset.program)];
+                if a == b {
+                    None
+                } else if a == index {
+                    Some(b)
+                } else {
+                    Some(a)
+                }
+            })
+            .collect()
+    }
+
+    /// The zones that play a sample in an instrument: one for the sample and
+    /// one for its stereo partner, panned apart, looping if the samples do.
+    pub fn zones_for_sample(&self, sample: usize) -> Vec<Zone> {
+        let Some(first) = self.samples.get(sample) else {
+            return Vec::new();
+        };
+        let mut members = vec![sample];
+        members.extend(
+            first
+                .link
+                .filter(|link| *link != sample && *link < self.samples.len()),
+        );
+        members
+            .into_iter()
+            .map(|member| {
+                let sample = &self.samples[member];
+                let mut zone = Zone::new(member);
+                match sample.kind {
+                    SampleKind::Left if sample.link.is_some() => {
+                        zone.set(generator::PAN, Some(-500));
+                    }
+                    SampleKind::Right if sample.link.is_some() => {
+                        zone.set(generator::PAN, Some(500));
+                    }
+                    _ => {}
+                }
+                if sample.has_loop() {
+                    zone.set(generator::SAMPLE_MODES, Some(1));
+                }
+                zone
+            })
+            .collect()
+    }
+
+    /// Copy a sample of another SoundFont (and its stereo partner) into this
+    /// one, unless the very same sample is here already. Returns its index.
+    pub fn copy_sample_from(&mut self, other: &Self, index: usize) -> Option<usize> {
+        let sample = other.samples.get(index)?;
+        let partner = sample
+            .link
+            .filter(|link| *link != index)
+            .and_then(|link| other.samples.get(link));
+        // The same sample, wherever its stereo partner is.
+        let alike = |a: &Sample, b: &Sample| {
+            a.name == b.name
+                && a.data == b.data
+                && a.sample_rate == b.sample_rate
+                && a.loop_start == b.loop_start
+                && a.loop_end == b.loop_end
+                && a.original_key == b.original_key
+                && a.pitch_correction == b.pitch_correction
+                && a.kind == b.kind
+        };
+        let existing = self.samples.iter().enumerate().find(|(_, mine)| {
+            alike(mine, sample)
+                && match (partner, mine.link.and_then(|link| self.samples.get(link))) {
+                    (None, None) => true,
+                    (Some(theirs), Some(mine)) => alike(mine, theirs),
+                    _ => false,
+                }
+        });
+        if let Some((existing, _)) = existing {
+            return Some(existing);
+        }
+        let new = self.samples.len();
+        let mut copy = sample.clone();
+        copy.link = partner.map(|_| new + 1);
+        if partner.is_none() && copy.kind != SampleKind::Mono {
+            copy.kind = SampleKind::Mono;
+        }
+        self.samples.push(copy);
+        if let Some(partner) = partner {
+            let mut copy = partner.clone();
+            copy.link = Some(new);
+            self.samples.push(copy);
+        }
+        Some(new)
+    }
+
+    /// Copy an instrument of another SoundFont with the samples it needs,
+    /// unless an identical instrument is here already. Returns its index.
+    pub fn copy_instrument_from(&mut self, other: &Self, index: usize) -> Option<usize> {
+        let mut instrument = other.instruments.get(index)?.clone();
+        let mut zones = Vec::with_capacity(instrument.zones.len());
+        for mut zone in std::mem::take(&mut instrument.zones) {
+            // Zones pointing nowhere are left behind.
+            if let Some(target) = self.copy_sample_from(other, zone.target) {
+                zone.target = target;
+                zones.push(zone);
+            }
+        }
+        instrument.zones = zones;
+        if let Some(existing) = self.instruments.iter().position(|i| *i == instrument) {
+            return Some(existing);
+        }
+        self.instruments.push(instrument);
+        Some(self.instruments.len() - 1)
+    }
+
+    /// Copy a preset of another SoundFont with everything it needs. It keeps
+    /// its bank and program if they are free here. Returns its index.
+    pub fn copy_preset_from(&mut self, other: &Self, index: usize) -> Option<usize> {
+        let mut preset = other.presets.get(index)?.clone();
+        let mut zones = Vec::with_capacity(preset.zones.len());
+        for mut zone in std::mem::take(&mut preset.zones) {
+            if let Some(target) = self.copy_instrument_from(other, zone.target) {
+                zone.target = target;
+                zones.push(zone);
+            }
+        }
+        preset.zones = zones;
+        if self
+            .presets
+            .iter()
+            .any(|p| p.bank == preset.bank && p.program == preset.program)
+        {
+            (preset.bank, preset.program) = self.free_preset_slot_from(preset.bank);
+        }
+        self.presets.push(preset);
+        Some(self.presets.len() - 1)
     }
 
     /// Append everything from `other`, keeping its internal links intact.
@@ -999,7 +1301,13 @@ impl SoundFont {
 
     /// The first free `(bank, program)` slot.
     pub fn free_preset_slot(&self) -> (u16, u16) {
-        for bank in 0..=127 {
+        self.free_preset_slot_from(0)
+    }
+
+    /// The first free `(bank, program)` slot in `bank` or, failing that, in
+    /// the melodic banks.
+    pub fn free_preset_slot_from(&self, bank: u16) -> (u16, u16) {
+        for bank in std::iter::once(bank).chain(0..=127) {
             for program in 0..=127 {
                 if !self
                     .presets
@@ -1069,4 +1377,129 @@ pub fn parse_note(text: &str) -> Option<u8> {
 /// Trim a string for the 20 byte name fields of SF2.
 pub fn clean_name(name: &str) -> String {
     name.trim().chars().take(20).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample(name: &str) -> Sample {
+        Sample::new(name, SampleData::from_i16(vec![0; 16]), 44100)
+    }
+
+    /// Two presets on one instrument, a stereo pair, and things nobody uses.
+    fn font() -> SoundFont {
+        let mut left = sample("pair L");
+        left.kind = SampleKind::Left;
+        left.link = Some(1);
+        let mut right = sample("pair R");
+        right.kind = SampleKind::Right;
+        right.link = Some(0);
+        let instrument = |name: &str, targets: &[usize]| Instrument {
+            name: name.to_owned(),
+            zones: targets.iter().map(|t| Zone::new(*t)).collect(),
+            ..Instrument::default()
+        };
+        let preset = |name: &str, program: u16, target: usize| Preset {
+            name: name.to_owned(),
+            program,
+            zones: vec![Zone::new(target)],
+            ..Preset::default()
+        };
+        SoundFont {
+            samples: vec![
+                left,
+                right,
+                sample("mono"),
+                sample("orphan"),
+                sample("spare"),
+            ],
+            instruments: vec![instrument("used", &[0, 2]), instrument("unused", &[3])],
+            presets: vec![preset("one", 0, 0), preset("two", 5, 0)],
+            ..SoundFont::default()
+        }
+    }
+
+    #[test]
+    fn usage_follows_presets_down_to_samples() {
+        let mut font = font();
+        let usage = font.usage();
+        assert_eq!(usage.instruments, [true, false]);
+        // The right half is only used through its link; "orphan" is only
+        // used by an instrument that is itself unused.
+        assert_eq!(usage.samples, [true, true, true, false, false]);
+        assert_eq!((usage.unused_samples(), usage.unused_instruments()), (2, 1));
+        assert_eq!(font.remove_unused(), (2, 1));
+        assert_eq!(font.samples.len(), 3);
+        assert_eq!(font.instruments.len(), 1);
+        assert_eq!(font.usage().unused_samples(), 0);
+    }
+
+    #[test]
+    fn presets_sharing_a_slot_are_found() {
+        let mut font = font();
+        assert_eq!(font.preset_clashes(), [None, None]);
+        font.presets[1].program = 0;
+        assert_eq!(font.preset_clashes(), [Some(1), Some(0)]);
+        font.presets[1].bank = 128;
+        assert_eq!(font.preset_clashes(), [None, None]);
+    }
+
+    #[test]
+    fn copying_between_fonts_brings_what_is_needed_once() {
+        let source = font();
+        let mut target = SoundFont::default();
+        assert_eq!(target.copy_preset_from(&source, 0), Some(0));
+        assert_eq!(target.instruments.len(), 1);
+        // The stereo pair stays a pair, the unused samples stay behind.
+        assert_eq!(target.samples.len(), 3);
+        let left = target.samples.iter().position(|s| s.name == "pair L");
+        let right = target.samples.iter().position(|s| s.name == "pair R");
+        assert_eq!(target.samples[left.expect("copied")].link, right);
+        assert_eq!(target.samples[right.expect("copied")].link, left);
+
+        // A second preset on the same instrument reuses all of it.
+        assert_eq!(target.copy_preset_from(&source, 1), Some(1));
+        assert_eq!((target.instruments.len(), target.samples.len()), (1, 3));
+        // The same preset again gets a free slot.
+        assert_eq!(target.copy_preset_from(&source, 0), Some(2));
+        assert_eq!((target.presets[2].bank, target.presets[2].program), (0, 1));
+        assert_eq!(target.preset_clashes(), [None, None, None]);
+
+        // Copying one half of a pair copies the pair, once.
+        let mut other = SoundFont::default();
+        assert_eq!(other.copy_sample_from(&source, 1), Some(0));
+        assert_eq!(other.samples.len(), 2);
+        assert_eq!(other.copy_sample_from(&source, 0), Some(1));
+        assert_eq!(other.samples.len(), 2);
+        assert_eq!(other.copy_sample_from(&source, 99), None);
+    }
+
+    #[test]
+    fn zones_for_a_stereo_sample_are_panned_apart() {
+        let font = font();
+        let zones = font.zones_for_sample(1);
+        assert_eq!(zones.len(), 2);
+        assert_eq!(
+            (zones[0].target, zones[0].get(generator::PAN)),
+            (1, Some(500))
+        );
+        assert_eq!(
+            (zones[1].target, zones[1].get(generator::PAN)),
+            (0, Some(-500))
+        );
+        assert_eq!(font.zones_for_sample(2).len(), 1);
+        assert_eq!(font.zones_for_sample(2)[0].get(generator::PAN), None);
+    }
+
+    #[test]
+    fn every_generator_is_explained() {
+        for def in generator::DEFS {
+            assert!(
+                !generator::help(def.id).is_empty(),
+                "{} has no help",
+                def.name
+            );
+        }
+    }
 }

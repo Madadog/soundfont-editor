@@ -2,7 +2,9 @@
 
 use egui::{Align2, Color32, FontId, Rect, Sense, Ui, pos2, vec2};
 
-use super::{App, Selection};
+use super::doc::Selection;
+use super::midi::{MidiIn, MidiState};
+use super::{App, Source};
 use crate::resolve;
 
 const WHITE_KEYS: usize = 75;
@@ -35,23 +37,25 @@ impl App {
     fn key_coverage(&self) -> ([bool; 128], [bool; 128]) {
         let mut covered = [false; 128];
         let mut roots = [false; 128];
-        let regions = match self.selection {
-            Selection::Preset(i) => resolve::preset_regions(&self.font, i),
-            Selection::Instrument(i) => resolve::instrument_regions(&self.font, i),
+        let doc = self.active();
+        let font = &doc.font;
+        let regions = match doc.selection {
+            Selection::Preset(i) => resolve::preset_regions(font, i),
+            Selection::Instrument(i) => resolve::instrument_regions(font, i),
             Selection::Sample(i) => {
-                if let Some(sample) = self.font.samples.get(i) {
+                if let Some(sample) = font.samples.get(i) {
                     roots[usize::from(sample.original_key.min(127))] = true;
                 }
                 return ([true; 128], roots);
             }
-            Selection::Info => resolve::preset_regions(&self.font, 0),
+            Selection::Info => resolve::preset_regions(font, 0),
         };
         for region in regions {
             for key in region.key_range.0..=region.key_range.1.min(127) {
                 covered[usize::from(key)] = true;
             }
             let root = match region.value(crate::model::generator::OVERRIDING_ROOT_KEY) {
-                -1 => self.font.samples.get(region.sample).map(|s| s.original_key),
+                -1 => font.samples.get(region.sample).map(|s| s.original_key),
                 root => u8::try_from(root).ok(),
             };
             if let Some(root) = root.filter(|r| *r <= 127) {
@@ -90,13 +94,57 @@ impl App {
                             .active_voices
                             .load(std::sync::atomic::Ordering::Relaxed);
                         if voices > 0 {
-                            ui.weak(format!("{voices} voices"));
+                            let noun = if voices == 1 { "voice" } else { "voices" };
+                            ui.weak(format!("{voices} {noun}"));
                         }
+                        ui.separator();
+                        self.midi_status(ui);
                     });
                 });
                 self.piano(ui);
                 ui.add_space(2.0);
             });
+    }
+
+    /// Which MIDI inputs are listened to, or how to get there.
+    fn midi_status(&mut self, ui: &mut Ui) {
+        let warn = ui.visuals().warn_fg_color;
+        match self.midi.state {
+            MidiState::Off if MidiIn::ASKS_FIRST => {
+                if ui
+                    .button("Connect MIDI")
+                    .on_hover_text(
+                        "Play with a MIDI keyboard. The browser will ask whether this page \
+                         may use your MIDI devices.",
+                    )
+                    .clicked()
+                {
+                    self.midi.start(ui.ctx());
+                }
+                if let Some(error) = &self.midi.error {
+                    ui.colored_label(warn, format!("No MIDI: {error}"));
+                }
+            }
+            MidiState::Off => {
+                if let Some(error) = &self.midi.error {
+                    ui.colored_label(warn, "No MIDI").on_hover_text(error);
+                }
+            }
+            MidiState::On if self.midi.ports.is_empty() => {
+                ui.weak("MIDI: nothing plugged in")
+                    .on_hover_text("Plug in a MIDI keyboard to play with it");
+            }
+            MidiState::On => {
+                let names = self.midi.ports.join(", ");
+                ui.add(
+                    egui::Label::new(egui::RichText::new(format!("MIDI: {names}")).weak())
+                        .truncate(),
+                )
+                .on_hover_text(format!(
+                    "Listening to {names}.\nNotes play what is selected; the sustain pedal works."
+                ));
+            }
+        }
     }
 
     fn piano(&mut self, ui: &mut Ui) {
@@ -113,8 +161,7 @@ impl App {
             Color32::from_gray(110)
         };
 
-        let is_down =
-            |key: usize| self.mouse_key == Some(key as u8) || self.held_keys.contains(&(key as u8));
+        let is_down = |key: usize| self.notes.iter().any(|note| usize::from(note.key) == key);
 
         // White keys first, black keys on top.
         for black in [false, true] {
@@ -163,10 +210,10 @@ impl App {
             .map(|key| key as u8);
         if pointed != self.mouse_key {
             if let Some(old) = self.mouse_key.take() {
-                self.note_off(old);
+                self.release(Source::Mouse, old);
             }
             if let Some(new) = pointed {
-                self.note_on(new, self.velocity);
+                self.press(Source::Mouse, new, self.velocity, None);
                 self.mouse_key = Some(new);
             }
         }

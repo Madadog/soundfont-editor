@@ -95,6 +95,24 @@ pub fn key_from_name(name: &str) -> Option<u8> {
 /// SoundFonts and SFZ instruments (loose or inside zip archives) are merged
 /// into one SoundFont. Audio files next to an SFZ are taken to be its
 /// samples; without any SFZ or SoundFont, every audio file becomes a sample.
+/// Sort opened files into what belongs together: every SF2, SF3 and zip
+/// file is a SoundFont of its own, while loose SFZ and audio files are the
+/// parts of one.
+pub fn split(files: Vec<InputFile>) -> Vec<Vec<InputFile>> {
+    let mut groups = Vec::new();
+    let mut loose = Vec::new();
+    for file in files {
+        match extension(&file.name).as_str() {
+            "sf2" | "sf3" | "zip" => groups.push(vec![file]),
+            _ => loose.push(file),
+        }
+    }
+    if !loose.is_empty() {
+        groups.push(loose);
+    }
+    groups
+}
+
 pub fn load(files: Vec<InputFile>) -> Result<Loaded, String> {
     let mut fonts: Vec<InputFile> = Vec::new();
     let mut sfz_on_disk: Vec<InputFile> = Vec::new();
@@ -377,5 +395,32 @@ mod tests {
 
         assert!(load(vec![input("broken.sf2", b"nope".to_vec())]).is_err());
         assert!(load(Vec::new()).is_err());
+    }
+
+    #[test]
+    fn whole_fonts_are_split_from_loose_files() {
+        let names = [
+            "a.sf2",
+            "kick.wav",
+            "b.SF3",
+            "kit.sfz",
+            "pack.zip",
+            "snare.flac",
+        ];
+        let groups = split(names.iter().map(|n| input(n, Vec::new())).collect());
+        let groups: Vec<Vec<&str>> = groups
+            .iter()
+            .map(|group| group.iter().map(|f| f.name.as_str()).collect())
+            .collect();
+        assert_eq!(
+            groups,
+            [
+                vec!["a.sf2"],
+                vec!["b.SF3"],
+                vec!["pack.zip"],
+                vec!["kick.wav", "kit.sfz", "snare.flac"]
+            ]
+        );
+        assert!(split(Vec::new()).is_empty());
     }
 }

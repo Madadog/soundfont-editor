@@ -72,11 +72,19 @@ pub enum Command {
     AllOff,
 }
 
+/// How many samples the UI can follow the playback of at once.
+pub const WATCH_SLOTS: usize = 2;
+/// How many voices of a watched sample have their position published.
+pub const PLAYHEADS: usize = 8;
+
 /// State the audio thread shares with the UI.
 pub struct Shared {
     pub active_voices: AtomicUsize,
-    /// Position (in frames) of the most recent voice of the watched note, or -1.
-    pub playhead: AtomicI64,
+    /// The samples (by [`SampleData::id`]) the UI shows, or 0.
+    pub watched: [AtomicUsize; WATCH_SLOTS],
+    /// Positions (in frames) of the newest voices playing each watched
+    /// sample, newest first. Unused entries are -1.
+    pub playheads: [[AtomicI64; PLAYHEADS]; WATCH_SLOTS],
     /// Peak output level of the last block, as `f32` bits.
     pub peak: AtomicU32,
 }
@@ -85,13 +93,30 @@ impl Default for Shared {
     fn default() -> Self {
         Self {
             active_voices: AtomicUsize::new(0),
-            playhead: AtomicI64::new(-1),
+            watched: std::array::from_fn(|_| AtomicUsize::new(0)),
+            playheads: std::array::from_fn(|_| std::array::from_fn(|_| AtomicI64::new(-1))),
             peak: AtomicU32::new(0),
         }
     }
 }
 
-/// The note id whose position is published in [`Shared::playhead`].
+impl Shared {
+    /// Where the voices playing the sample watched in `slot` are.
+    pub fn playheads(&self, slot: usize) -> Vec<usize> {
+        self.playheads[slot]
+            .iter()
+            .filter_map(|position| usize::try_from(position.load(Ordering::Relaxed)).ok())
+            .collect()
+    }
+
+    fn clear_playheads(&self) {
+        for position in self.playheads.iter().flatten() {
+            position.store(-1, Ordering::Relaxed);
+        }
+    }
+}
+
+/// The note id used for playing a sample on its own.
 pub const WATCHED_NOTE: u32 = 1000;
 
 /// Build the voices for a note. Decodes the samples involved if needed, so
@@ -517,7 +542,7 @@ pub struct Synth {
 
 impl Synth {
     pub fn new(sample_rate: f32, shared: Arc<Shared>) -> Self {
-        shared.playhead.store(-1, Ordering::Relaxed);
+        shared.clear_playheads();
         Self {
             sample_rate,
             voices: Vec::with_capacity(MAX_VOICES),
@@ -579,13 +604,18 @@ impl Synth {
         self.shared
             .active_voices
             .store(self.voices.len(), Ordering::Relaxed);
-        let playhead = self
-            .voices
-            .iter()
-            .rev()
-            .find(|v| v.id == WATCHED_NOTE)
-            .map_or(-1, |v| v.position as i64);
-        self.shared.playhead.store(playhead, Ordering::Relaxed);
+        for (watched, playheads) in self.shared.watched.iter().zip(&self.shared.playheads) {
+            let watched = watched.load(Ordering::Relaxed);
+            let mut positions = self
+                .voices
+                .iter()
+                .rev()
+                .filter(|voice| watched != 0 && voice.spec.data.id() == watched)
+                .map(|voice| voice.position as i64);
+            for playhead in playheads {
+                playhead.store(positions.next().unwrap_or(-1), Ordering::Relaxed);
+            }
+        }
     }
 
     pub fn active_voices(&self) -> usize {
@@ -686,7 +716,16 @@ mod tests {
             voices: voices_for_note(&font, Target::Sample(0), 60, 127),
         });
         render(&mut synth, 512);
-        assert_eq!(shared.playhead.load(Ordering::Relaxed), 512);
-        assert_eq!(shared.active_voices.load(Ordering::Relaxed), 1);
+        assert!(shared.playheads(0).is_empty(), "nothing is watched yet");
+        shared.watched[1].store(font.samples[0].data.id(), Ordering::Relaxed);
+        // A second voice of the same sample, an octave up.
+        synth.handle(Command::NoteOn {
+            id: 72,
+            voices: voices_for_note(&font, Target::Instrument(0), 72, 127),
+        });
+        render(&mut synth, 100);
+        assert_eq!(shared.playheads(1), [200, 612]);
+        assert!(shared.playheads(0).is_empty());
+        assert_eq!(shared.active_voices.load(Ordering::Relaxed), 2);
     }
 }

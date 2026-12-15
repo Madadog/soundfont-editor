@@ -1,9 +1,15 @@
 //! The editor application.
 
+mod chrome;
+mod dnd;
+mod doc;
 mod editors;
 mod keyboard;
+mod keymap;
 mod list;
+mod midi;
 mod platform;
+mod spectrogram;
 mod waveform;
 mod widgets;
 
@@ -21,6 +27,8 @@ use crate::model::{Instrument, Preset, SampleKind, SoundFont, Zone, generator};
 use crate::sf2::{self, Format};
 use crate::sfz;
 use crate::synth::{self, Command, Target, WATCHED_NOTE};
+use doc::{Action, Document, DragItem, Held, LoadMode, SaveKind, Selection, Session};
+use midi::MidiIn;
 use platform::SaveTarget;
 
 const APP_NAME: &str = "SoundFont Editor";
@@ -32,59 +40,30 @@ const REDO: KeyboardShortcut =
 const REDO_ALT: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::Y);
 const OPEN: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::O);
 const SAVE: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::S);
+const CLOSE: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::W);
 
-/// What the editor in the middle shows.
+/// Where a held note is played from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Selection {
-    Info,
-    Preset(usize),
-    Instrument(usize),
-    Sample(usize),
+enum Source {
+    /// The piano at the bottom.
+    Mouse,
+    /// The computer keyboard.
+    Computer,
+    Midi,
+    /// The key map of an instrument or preset.
+    Map,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Tab {
-    Presets,
-    Instruments,
-    Samples,
+#[derive(Clone, Copy, Debug)]
+struct Note {
+    source: Source,
+    key: u8,
+    velocity: u8,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum SaveKind {
-    Sf2,
-    Sf3,
-    Sfz,
-}
-
-/// What to do with files once they are loaded.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum LoadMode {
-    /// Replace the document (audio files are added to it instead).
-    Open,
-    /// Add to the document.
-    Import,
-    /// Add the samples, and a zone for each to this instrument.
-    IntoInstrument(usize),
-    /// Replace the audio of this sample.
-    ReplaceSample(usize),
-}
-
-/// Things the UI wants done once the frame is laid out.
-enum Action {
-    Select(Selection),
-    Delete(Selection),
-    Duplicate(Selection),
-    NewPreset,
-    NewInstrument,
-    InstrumentFromSample(usize),
-    PresetFromInstrument(usize),
-    ExportWav(usize),
-    PickFiles(LoadMode),
-    OpenDemo,
-    PlaySample(usize),
-    Stop,
-    NoteOn(u8, u8),
-    NoteOff(u8),
+/// The id the synth knows a held note by.
+fn note_id(source: Source, key: u8) -> u32 {
+    source as u32 * 128 + u32::from(key)
 }
 
 /// Results of background work.
@@ -92,12 +71,15 @@ enum Event {
     Loaded {
         result: Result<Loaded, String>,
         mode: LoadMode,
+        /// The document that asked.
+        doc: u64,
     },
     Saved {
         result: Result<(), String>,
         target: SaveTarget,
         kind: SaveKind,
         font: SoundFont,
+        doc: u64,
     },
     Cancelled,
     Done(Result<String, String>),
@@ -116,95 +98,54 @@ struct Busy {
 
 /// An action that would throw away unsaved changes.
 enum Pending {
-    New,
-    Replace(Box<Loaded>),
+    Close(u64),
     Quit,
 }
 
 enum Dialog {
     Confirm(Pending),
-    Message { title: String, lines: Vec<String> },
+    Message {
+        title: String,
+        lines: Vec<String>,
+    },
+    /// What "Remove unused" would remove from this document.
+    RemoveUnused(u64),
+    /// A sample was dropped on a preset of this document.
+    SampleOnPreset {
+        doc: u64,
+        item: DragItem,
+        preset: usize,
+    },
     About,
 }
 
-/// Undo history made of whole-document snapshots. That is cheap, as the
-/// audio is shared between snapshots.
-#[derive(Default)]
-struct History {
-    undo: Vec<SoundFont>,
-    redo: Vec<SoundFont>,
-    /// The document as of the last recorded step.
-    baseline: SoundFont,
-}
-
-impl History {
-    const LIMIT: usize = 200;
-
-    fn reset(&mut self, font: &SoundFont) {
-        self.undo.clear();
-        self.redo.clear();
-        self.baseline = font.clone();
-    }
-
-    /// Record a step if the document changed. Not while `settled` is false,
-    /// so that a drag or a bout of typing becomes a single step.
-    fn observe(&mut self, font: &SoundFont, settled: bool) {
-        if settled && *font != self.baseline {
-            let previous = std::mem::replace(&mut self.baseline, font.clone());
-            self.undo.push(previous);
-            if self.undo.len() > Self::LIMIT {
-                self.undo.remove(0);
-            }
-            self.redo.clear();
-        }
-    }
-
-    fn undo(&mut self, font: &mut SoundFont) {
-        self.observe(font, true);
-        if let Some(previous) = self.undo.pop() {
-            self.redo.push(std::mem::replace(font, previous.clone()));
-            self.baseline = previous;
-        }
-    }
-
-    fn redo(&mut self, font: &mut SoundFont) {
-        self.observe(font, true);
-        if let Some(next) = self.redo.pop() {
-            self.undo.push(std::mem::replace(font, next.clone()));
-            self.baseline = next;
-        }
-    }
-}
-
 pub struct App {
-    font: SoundFont,
-    /// The document as last saved or opened.
-    saved: SoundFont,
-    modified: bool,
-    name: String,
-    /// The format "Save" writes, and where to (if the file is known).
-    format: SaveKind,
-    target: Option<SaveTarget>,
-    history: History,
-
-    selection: Selection,
-    tab: Tab,
-    /// The selected zone of the instrument or preset shown. `None` is the
-    /// global zone.
-    zone: Option<usize>,
-    search: String,
-    scroll_to_selection: bool,
-    actions: Vec<Action>,
+    /// The open SoundFonts, in tab order. Never empty.
+    docs: Vec<Document>,
+    next_id: u64,
+    /// The document shown, or shown on the left of a split view.
+    left: u64,
+    /// The document shown on the right of a split view.
+    right: Option<u64>,
+    /// Which of the two has the focus: 0 or 1.
+    focus: usize,
+    /// How much of the width the left half of a split view takes.
+    split: f32,
+    /// What the panes want done, with the document each is about.
+    queue: Vec<(u64, Action)>,
+    cx: Session,
 
     audio: AudioOut,
+    midi: MidiIn,
     velocity: u8,
-    /// The key held with the mouse, and the keys held on the computer keyboard.
-    mouse_key: Option<u8>,
-    /// The key and velocity held on the key map of an instrument or preset.
-    map_key: Option<(u8, u8)>,
-    held_keys: BTreeSet<u8>,
     octave: i32,
-    loop_playback: bool,
+    /// The notes held down right now.
+    notes: Vec<Note>,
+    mouse_key: Option<u8>,
+    computer_keys: BTreeSet<u8>,
+    /// The sustain pedal, and the MIDI keys let go of while it is down.
+    pedal: bool,
+    pedalled: Vec<u8>,
 
     sender: Sender<Event>,
     receiver: Receiver<Event>,
@@ -214,34 +155,34 @@ pub struct App {
     sf3_quality: f32,
     quit_confirmed: bool,
     title: String,
-
-    waveform: waveform::WaveformView,
 }
 
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        // Lists stop where they end, instead of stretching past the end
+        // and creeping back.
+        cc.egui_ctx
+            .all_styles_mut(|style| style.spacing.scroll.kinetic.rubber_band = false);
+
         let (sender, receiver) = channel();
-        let app = Self {
-            font: SoundFont::default(),
-            saved: SoundFont::default(),
-            modified: false,
-            name: "Untitled".to_owned(),
-            format: SaveKind::Sf2,
-            target: None,
-            history: History::default(),
-            selection: Selection::Info,
-            tab: Tab::Presets,
-            zone: Some(0),
-            search: String::new(),
-            scroll_to_selection: false,
-            actions: Vec::new(),
+        let mut app = Self {
+            docs: vec![Document::new(1)],
+            next_id: 2,
+            left: 1,
+            right: None,
+            focus: 0,
+            split: 0.5,
+            queue: Vec::new(),
+            cx: Session::default(),
             audio: AudioOut::default(),
+            midi: MidiIn::default(),
             velocity: 100,
-            mouse_key: None,
-            map_key: None,
-            held_keys: BTreeSet::new(),
             octave: 0,
-            loop_playback: true,
+            notes: Vec::new(),
+            mouse_key: None,
+            computer_keys: BTreeSet::new(),
+            pedal: false,
+            pedalled: Vec::new(),
             sender,
             receiver,
             busy: None,
@@ -250,8 +191,10 @@ impl App {
             sf3_quality: 0.5,
             quit_confirmed: false,
             title: String::new(),
-            waveform: waveform::WaveformView::default(),
         };
+        if !MidiIn::ASKS_FIRST {
+            app.midi.start(&cc.egui_ctx);
+        }
 
         // Files given on the command line, as "Open with" does.
         #[cfg(not(target_arch = "wasm32"))]
@@ -265,76 +208,157 @@ impl App {
                     for path in &paths {
                         read_dropped(path, &mut files, 0);
                     }
-                    send(Event::Loaded {
-                        result: import::load(files),
-                        mode: LoadMode::Open,
-                    });
+                    load_and_send(files, LoadMode::Open, 1, &send);
                 });
             }
         }
-        #[cfg(target_arch = "wasm32")]
-        let _ = cc;
-
         app
     }
 
     // ------------------------------------------------------------------------
-    // Document
+    // Documents
 
-    fn set_document(&mut self, loaded: Loaded) {
-        self.font = loaded.font;
-        self.saved = self.font.clone();
-        self.history.reset(&self.font);
-        self.name = loaded.name;
-        self.format = SaveKind::Sf2;
-        self.target = None;
-        if let Some((_path, format)) = loaded.origin {
-            self.format = match format {
-                Format::Sf2 => SaveKind::Sf2,
-                Format::Sf3 { .. } => SaveKind::Sf3,
-            };
-            #[cfg(not(target_arch = "wasm32"))]
-            {
-                self.target = Some(SaveTarget::File(_path));
-            }
-        } else if self
-            .font
-            .samples
-            .iter()
-            .any(|s| s.data.source_ogg().is_some())
-        {
-            self.format = SaveKind::Sf3;
+    fn index_of(&self, id: u64) -> Option<usize> {
+        self.docs.iter().position(|doc| doc.id == id)
+    }
+
+    fn doc(&self, id: u64) -> Option<&Document> {
+        self.docs.iter().find(|doc| doc.id == id)
+    }
+
+    fn doc_mut(&mut self, id: u64) -> Option<&mut Document> {
+        self.docs.iter_mut().find(|doc| doc.id == id)
+    }
+
+    /// The document with the focus.
+    fn active_id(&self) -> u64 {
+        match self.right {
+            Some(right) if self.focus == 1 => right,
+            _ => self.left,
         }
-        self.search.clear();
-        self.tab = Tab::Presets;
-        self.zone = Some(0);
-        self.selection = if self.font.presets.is_empty() {
-            Selection::Info
+    }
+
+    fn active(&self) -> &Document {
+        self.doc(self.active_id()).unwrap_or(&self.docs[0])
+    }
+
+    fn active_mut(&mut self) -> &mut Document {
+        let index = self.index_of(self.active_id()).unwrap_or(0);
+        &mut self.docs[index]
+    }
+
+    fn new_id(&mut self) -> u64 {
+        self.next_id += 1;
+        self.next_id - 1
+    }
+
+    /// Bring a document to the front, in the half that has the focus.
+    fn show(&mut self, id: u64) {
+        if self.right == Some(id) {
+            self.focus = 1;
+        } else if self.left == id {
+            self.focus = 0;
+        } else if self.right.is_some() && self.focus == 1 {
+            self.right = Some(id);
         } else {
-            let first = (0..self.font.presets.len())
-                .min_by_key(|i| (self.font.presets[*i].bank, self.font.presets[*i].program))
-                .unwrap_or(0);
-            Selection::Preset(first)
-        };
-        self.stop_all();
+            self.left = id;
+            self.focus = 0;
+        }
+        self.release_all();
     }
 
     fn new_document(&mut self) {
-        self.set_document(Loaded {
-            font: SoundFont::default(),
-            warnings: Vec::new(),
-            name: "Untitled".to_owned(),
-            is_font: true,
-            origin: None,
-        });
-        self.selection = Selection::Info;
+        if self.active().is_blank() {
+            return;
+        }
+        let id = self.new_id();
+        self.docs.push(Document::new(id));
+        self.show(id);
     }
 
-    fn request_new(&mut self) {
-        if self.modified {
-            self.dialog = Some(Dialog::Confirm(Pending::New));
+    fn request_close(&mut self, id: u64) {
+        if self.doc(id).is_some_and(|doc| doc.modified) {
+            self.dialog = Some(Dialog::Confirm(Pending::Close(id)));
         } else {
-            self.new_document();
+            self.close(id);
+        }
+    }
+
+    fn close(&mut self, id: u64) {
+        let Some(index) = self.index_of(id) else {
+            return;
+        };
+        self.stop_all();
+        self.docs.remove(index);
+        if self.right == Some(id) {
+            self.right = None;
+        }
+        if self.left == id {
+            // The other half takes over, or else a neighbouring tab.
+            let neighbour = index.min(self.docs.len().saturating_sub(1));
+            if let Some(right) = self.right.take() {
+                self.left = right;
+            } else if let Some(doc) = self.docs.get(neighbour) {
+                self.left = doc.id;
+            }
+        }
+        self.fix_panes();
+    }
+
+    /// Make sure there is a document and that what is shown exists.
+    fn fix_panes(&mut self) {
+        if self.docs.is_empty() {
+            let id = self.new_id();
+            self.docs.push(Document::new(id));
+        }
+        if self.index_of(self.left).is_none() {
+            self.left = self.docs[0].id;
+        }
+        if self
+            .right
+            .is_some_and(|right| right == self.left || self.index_of(right).is_none())
+        {
+            self.right = None;
+        }
+        if self.right.is_none() {
+            self.focus = 0;
+        }
+    }
+
+    fn toggle_split(&mut self) {
+        if let Some(right) = self.right.take() {
+            // Keep looking at what had the focus.
+            if self.focus == 1 {
+                self.left = right;
+            }
+            self.focus = 0;
+            return;
+        }
+        // The next tab goes on the right. With only one SoundFont open, an
+        // empty one does, ready to have things dragged into it.
+        let index = self.index_of(self.left).unwrap_or(0);
+        let other = self
+            .docs
+            .get(index + 1)
+            .or_else(|| index.checked_sub(1).and_then(|i| self.docs.get(i)))
+            .map(|doc| doc.id);
+        let other = other.unwrap_or_else(|| {
+            let id = self.new_id();
+            self.docs.push(Document::new(id));
+            id
+        });
+        self.right = Some(other);
+    }
+
+    fn show_beside(&mut self, id: u64) {
+        if self.left == id {
+            if self.right.is_none() {
+                self.toggle_split();
+            }
+            self.focus = 0;
+        } else {
+            self.right = Some(id);
+            self.focus = 1;
         }
     }
 
@@ -347,50 +371,71 @@ impl App {
         }
     }
 
-    fn apply_loaded(&mut self, mut loaded: Loaded, mode: LoadMode) {
+    fn apply_loaded(&mut self, mut loaded: Loaded, mode: LoadMode, id: u64) {
         let warnings = std::mem::take(&mut loaded.warnings);
         match mode {
             LoadMode::Open if loaded.is_font => {
-                if self.modified {
-                    loaded.warnings = warnings;
-                    self.dialog = Some(Dialog::Confirm(Pending::Replace(Box::new(loaded))));
-                    return;
-                }
                 self.status = format!("Opened {}", loaded.name);
-                self.set_document(loaded);
+                self.stop_all();
+                // An untouched empty document makes way; anything else
+                // stays open beside the new one.
+                match self.index_of(id).filter(|i| self.docs[*i].is_blank()) {
+                    Some(index) => {
+                        self.docs[index] = Document::from_loaded(id, loaded);
+                        self.show(id);
+                    }
+                    None => {
+                        let id = self.new_id();
+                        self.docs.push(Document::from_loaded(id, loaded));
+                        self.show(id);
+                    }
+                }
             }
             LoadMode::Open | LoadMode::Import => {
-                let first_sample = self.font.samples.len();
-                let first_preset = self.font.presets.len();
+                let id = if self.index_of(id).is_some() {
+                    id
+                } else {
+                    self.active_id()
+                };
+                let Some(doc) = self.doc_mut(id) else {
+                    return;
+                };
+                let first_sample = doc.font.samples.len();
+                let first_preset = doc.font.presets.len();
                 let (samples, presets) = (loaded.font.samples.len(), loaded.font.presets.len());
-                let was_empty = self.font.is_empty();
-                if was_empty && loaded.is_font {
-                    self.font.info = loaded.font.info.clone();
-                    self.name = loaded.name.clone();
+                if doc.font.is_empty() && loaded.is_font {
+                    doc.font.info = loaded.font.info.clone();
+                    doc.name = loaded.name.clone();
                 }
-                self.font.merge(loaded.font);
-                self.status = format!("Imported {samples} sample(s) and {presets} preset(s)");
-                let selection = if presets > 0 {
+                doc.font.merge(loaded.font);
+                doc.select(if presets > 0 {
                     Selection::Preset(first_preset)
                 } else {
                     Selection::Sample(first_sample)
-                };
-                self.select(selection);
+                });
+                self.status = format!(
+                    "Imported {} and {}",
+                    count(samples, "sample"),
+                    count(presets, "preset")
+                );
             }
             LoadMode::IntoInstrument(index) => {
-                let first = self.font.samples.len();
-                let Some(_) = self.font.instruments.get(index) else {
+                let Some(doc) = self.doc_mut(id) else {
                     return;
                 };
-                self.font
-                    .samples
+                let font = &mut doc.font;
+                let first = font.samples.len();
+                if font.instruments.get(index).is_none() {
+                    return;
+                }
+                font.samples
                     .extend(loaded.font.samples.into_iter().map(|mut s| {
                         s.link = s.link.map(|l| l + first);
                         s
                     }));
-                let instrument = &mut self.font.instruments[index];
-                self.zone = Some(instrument.zones.len());
-                for (index, sample) in self.font.samples.iter().enumerate().skip(first) {
+                let instrument = &mut font.instruments[index];
+                doc.zone = Some(instrument.zones.len());
+                for (index, sample) in font.samples.iter().enumerate().skip(first) {
                     let mut zone = Zone::new(index);
                     match sample.kind {
                         SampleKind::Left => zone.set(generator::PAN, Some(-500)),
@@ -402,11 +447,14 @@ impl App {
                     }
                     instrument.zones.push(zone);
                 }
-                self.status = format!("Added {} zone(s)", self.font.samples.len() - first);
+                self.status = format!("Added {}", count(font.samples.len() - first, "zone"));
             }
             LoadMode::ReplaceSample(index) => {
+                let Some(doc) = self.doc_mut(id) else {
+                    return;
+                };
                 let (Some(sample), Some(new)) = (
-                    self.font.samples.get_mut(index),
+                    doc.font.samples.get_mut(index),
                     loaded.font.samples.into_iter().next(),
                 ) else {
                     return;
@@ -419,44 +467,6 @@ impl App {
             }
         }
         self.show_warnings("Some things did not load", warnings);
-    }
-
-    fn select(&mut self, selection: Selection) {
-        if self.selection != selection {
-            self.zone = Some(0);
-        }
-        self.selection = selection;
-        self.tab = match selection {
-            Selection::Preset(_) => Tab::Presets,
-            Selection::Instrument(_) => Tab::Instruments,
-            Selection::Sample(_) => Tab::Samples,
-            Selection::Info => self.tab,
-        };
-        self.search.clear();
-        self.scroll_to_selection = true;
-    }
-
-    fn validate_selection(&mut self) {
-        let len = match self.selection {
-            Selection::Info => return,
-            Selection::Preset(_) => self.font.presets.len(),
-            Selection::Instrument(_) => self.font.instruments.len(),
-            Selection::Sample(_) => self.font.samples.len(),
-        };
-        let index = match self.selection {
-            Selection::Preset(i) | Selection::Instrument(i) | Selection::Sample(i) => i,
-            Selection::Info => 0,
-        };
-        if len == 0 {
-            self.selection = Selection::Info;
-        } else if index >= len {
-            self.selection = match self.selection {
-                Selection::Preset(_) => Selection::Preset(len - 1),
-                Selection::Instrument(_) => Selection::Instrument(len - 1),
-                Selection::Sample(_) => Selection::Sample(len - 1),
-                Selection::Info => Selection::Info,
-            };
-        }
     }
 
     // ------------------------------------------------------------------------
@@ -472,7 +482,7 @@ impl App {
         }
     }
 
-    fn pick_files(&mut self, mode: LoadMode, ctx: &egui::Context) {
+    fn pick_files(&mut self, mode: LoadMode, doc: u64, ctx: &egui::Context) {
         let audio_only = matches!(
             mode,
             LoadMode::IntoInstrument(_) | LoadMode::ReplaceSample(_)
@@ -489,10 +499,7 @@ impl App {
         platform::spawn(async move {
             let files = pick.await;
             if !files.is_empty() {
-                send(Event::Loaded {
-                    result: import::load(files),
-                    mode,
-                });
+                load_and_send(files, mode, doc, &send);
             }
         });
     }
@@ -503,7 +510,7 @@ impl App {
             return;
         }
         let send = self.send_when_done(ctx);
-        let mode = LoadMode::Open;
+        let doc = self.active_id();
         platform::spawn(async move {
             let mut files = Vec::new();
             for file in dropped {
@@ -518,18 +525,17 @@ impl App {
                     });
                 }
             }
-            send(Event::Loaded {
-                result: import::load(files),
-                mode,
-            });
+            load_and_send(files, LoadMode::Open, doc, &send);
         });
     }
 
+    /// Save the document with the focus.
     fn save(&mut self, kind: SaveKind, target: Option<SaveTarget>, ctx: &egui::Context) {
         if self.busy.is_some() {
             return;
         }
-        let font = self.font.clone();
+        let doc = self.active();
+        let (id, font, name) = (doc.id, doc.font.clone(), doc.name.clone());
         let quality = self.sf3_quality;
         let progress = Arc::new(Progress::default());
         self.busy = Some(Busy {
@@ -541,13 +547,9 @@ impl App {
         });
         let pick = match (&target, kind) {
             (Some(_), _) => None,
-            (None, SaveKind::Sf2) => {
-                Some(platform::pick_save_file(&self.name, "SoundFont 2", "sf2"))
-            }
-            (None, SaveKind::Sf3) => {
-                Some(platform::pick_save_file(&self.name, "SoundFont 3", "sf3"))
-            }
-            (None, SaveKind::Sfz) => Some(platform::pick_save_folder(&self.name)),
+            (None, SaveKind::Sf2) => Some(platform::pick_save_file(&name, "SoundFont 2", "sf2")),
+            (None, SaveKind::Sf3) => Some(platform::pick_save_file(&name, "SoundFont 3", "sf3")),
+            (None, SaveKind::Sfz) => Some(platform::pick_save_folder(&name)),
         };
         let send = self.send_when_done(ctx);
         let repaint = ctx.clone();
@@ -567,22 +569,28 @@ impl App {
                 target,
                 kind,
                 font,
+                doc: id,
             });
         });
     }
 
     /// "Save": write to where the document came from, or ask.
     fn save_current(&mut self, ctx: &egui::Context) {
-        let kind = if self.format == SaveKind::Sfz {
+        let doc = self.active();
+        let kind = if doc.format == SaveKind::Sfz {
             SaveKind::Sf2
         } else {
-            self.format
+            doc.format
         };
-        self.save(kind, self.target.clone(), ctx);
+        self.save(kind, doc.target.clone(), ctx);
     }
 
-    fn export_wav(&mut self, index: usize, ctx: &egui::Context) {
-        let Some(sample) = self.font.samples.get(index).cloned() else {
+    fn export_wav(&mut self, doc: u64, index: usize, ctx: &egui::Context) {
+        let Some(sample) = self
+            .doc(doc)
+            .and_then(|doc| doc.font.samples.get(index))
+            .cloned()
+        else {
             return;
         };
         let pick = platform::pick_save_file(&sfz_safe_name(&sample.name), "WAV audio", "wav");
@@ -611,8 +619,8 @@ impl App {
     fn poll_events(&mut self) {
         while let Ok(event) = self.receiver.try_recv() {
             match event {
-                Event::Loaded { result, mode } => match result {
-                    Ok(loaded) => self.apply_loaded(loaded, mode),
+                Event::Loaded { result, mode, doc } => match result {
+                    Ok(loaded) => self.apply_loaded(loaded, mode, doc),
                     Err(err) => self.error("Could not open", err),
                 },
                 Event::Saved {
@@ -620,6 +628,7 @@ impl App {
                     target,
                     kind,
                     font,
+                    doc,
                 } => {
                     self.busy = None;
                     match result {
@@ -627,14 +636,16 @@ impl App {
                             self.status = format!("Exported SFZ to {}", target.display_name());
                         }
                         Ok(()) => {
-                            self.status = format!("Saved {}", target.display_name());
                             let file_name = target.display_name();
-                            self.name = file_name
-                                .rsplit_once('.')
-                                .map_or(file_name.clone(), |(stem, _)| stem.to_owned());
-                            self.saved = font;
-                            self.format = kind;
-                            self.target = Some(target);
+                            self.status = format!("Saved {file_name}");
+                            if let Some(doc) = self.doc_mut(doc) {
+                                doc.name = file_name
+                                    .rsplit_once('.')
+                                    .map_or(file_name.clone(), |(stem, _)| stem.to_owned());
+                                doc.saved = font;
+                                doc.format = kind;
+                                doc.target = Some(target);
+                            }
                         }
                         Err(err) => self.error("Could not save", err),
                     }
@@ -656,43 +667,89 @@ impl App {
     // ------------------------------------------------------------------------
     // Sound
 
-    fn target(&self) -> Option<Target> {
-        match self.selection {
-            Selection::Preset(i) => Some(Target::Preset(i)),
-            Selection::Instrument(i) => Some(Target::Instrument(i)),
-            Selection::Sample(i) => Some(Target::Sample(i)),
-            Selection::Info => (!self.font.presets.is_empty()).then_some(Target::Preset(0)),
+    /// Start a note. It sounds through what the document shows.
+    fn press(&mut self, source: Source, key: u8, velocity: u8, doc: Option<u64>) {
+        let id = note_id(source, key);
+        if self
+            .notes
+            .iter()
+            .any(|n| n.source == source && n.key == key)
+            || (source == Source::Midi && self.pedalled.contains(&key))
+        {
+            // Struck again before it was let go.
+            self.notes.retain(|n| !(n.source == source && n.key == key));
+            self.pedalled.retain(|k| *k != key);
+            self.audio.send(Command::NoteOff { id });
         }
+        let doc = doc.unwrap_or_else(|| self.active_id());
+        if let Some(doc) = self.doc(doc) {
+            let target = match doc.selection {
+                Selection::Preset(i) => Some(Target::Preset(i)),
+                Selection::Instrument(i) => Some(Target::Instrument(i)),
+                Selection::Sample(i) => Some(Target::Sample(i)),
+                Selection::Info => (!doc.font.presets.is_empty()).then_some(Target::Preset(0)),
+            };
+            if let Some(target) = target {
+                let voices = synth::voices_for_note(&doc.font, target, key, velocity);
+                if !voices.is_empty() {
+                    self.audio.send(Command::NoteOn { id, voices });
+                }
+            }
+        }
+        self.notes.push(Note {
+            source,
+            key,
+            velocity,
+        });
     }
 
-    fn note_on(&mut self, key: u8, velocity: u8) {
-        let Some(target) = self.target() else {
+    fn release(&mut self, source: Source, key: u8) {
+        let held = self.notes.len();
+        self.notes.retain(|n| !(n.source == source && n.key == key));
+        if self.notes.len() == held {
             return;
-        };
-        let voices = synth::voices_for_note(&self.font, target, key, velocity);
-        if !voices.is_empty() {
-            self.audio.send(Command::NoteOn {
-                id: u32::from(key),
-                voices,
+        }
+        if source == Source::Midi && self.pedal {
+            // The pedal keeps it sounding.
+            self.pedalled.push(key);
+        } else {
+            self.audio.send(Command::NoteOff {
+                id: note_id(source, key),
             });
         }
     }
 
-    fn note_off(&mut self, key: u8) {
-        self.audio.send(Command::NoteOff { id: u32::from(key) });
+    /// Let go of every held note.
+    fn release_all(&mut self) {
+        for note in std::mem::take(&mut self.notes) {
+            self.audio.send(Command::NoteOff {
+                id: note_id(note.source, note.key),
+            });
+        }
+        for key in std::mem::take(&mut self.pedalled) {
+            self.audio.send(Command::NoteOff {
+                id: note_id(Source::Midi, key),
+            });
+        }
+        self.mouse_key = None;
+        self.cx.map_key = None;
     }
 
     /// Play a sample as it is, at its own pitch.
-    fn play_sample(&mut self, index: usize) {
-        let Some(sample) = self.font.samples.get(index) else {
+    fn play_sample(&mut self, doc: u64, index: usize) {
+        let loop_playback = self.cx.loop_playback;
+        let Some(doc) = self.doc(doc) else {
+            return;
+        };
+        let Some(sample) = doc.font.samples.get(index) else {
             return;
         };
         let mut voices =
-            synth::voices_for_note(&self.font, Target::Sample(index), sample.original_key, 127);
+            synth::voices_for_note(&doc.font, Target::Sample(index), sample.original_key, 127);
         for voice in &mut voices {
             // Play at the nominal rate, ignoring the pitch correction.
             voice.playback_hz = f64::from(sample.sample_rate);
-            if !self.loop_playback {
+            if !loop_playback {
                 voice.loop_mode = synth::LoopMode::Off;
             }
         }
@@ -707,13 +764,36 @@ impl App {
         if self.audio.is_playing() {
             self.audio.send(Command::AllOff);
         }
+        self.notes.clear();
+        self.pedalled.clear();
         self.mouse_key = None;
-        self.map_key = None;
-        self.held_keys.clear();
+        self.cx.map_key = None;
     }
 
-    fn sample_is_playing(&self) -> bool {
-        self.audio.shared.playhead.load(Ordering::Relaxed) >= 0
+    fn poll_midi(&mut self) {
+        for [status, first, second] in self.midi.poll() {
+            let (first, second) = (first & 0x7F, second & 0x7F);
+            match status & 0xF0 {
+                0x90 if second > 0 => self.press(Source::Midi, first, second, None),
+                0x80 | 0x90 => self.release(Source::Midi, first),
+                // Controllers: the sustain pedal, and the two "all off"s.
+                0xB0 => match first {
+                    64 => {
+                        self.pedal = second >= 64;
+                        if !self.pedal {
+                            for key in std::mem::take(&mut self.pedalled) {
+                                self.audio.send(Command::NoteOff {
+                                    id: note_id(Source::Midi, key),
+                                });
+                            }
+                        }
+                    }
+                    120 | 123 => self.stop_all(),
+                    _ => {}
+                },
+                _ => {}
+            }
+        }
     }
 
     /// Play notes from the computer keyboard, tracker style.
@@ -771,68 +851,171 @@ impl App {
                 }
             });
         }
-        let released: Vec<u8> = self.held_keys.difference(&down).copied().collect();
-        let pressed: Vec<u8> = down.difference(&self.held_keys).copied().collect();
+        let released: Vec<u8> = self.computer_keys.difference(&down).copied().collect();
+        let pressed: Vec<u8> = down.difference(&self.computer_keys).copied().collect();
         for key in released {
-            self.note_off(key);
+            self.release(Source::Computer, key);
         }
         for key in pressed {
-            self.note_on(key, self.velocity);
+            self.press(Source::Computer, key, self.velocity, None);
         }
-        self.held_keys = down;
+        self.computer_keys = down;
     }
 
     // ------------------------------------------------------------------------
     // Actions
 
+    /// Bring something that was dragged into the document `to`, copying it
+    /// if it comes from another one. Returns what it is there.
+    fn bring(&mut self, item: &DragItem, to: u64) -> Option<Selection> {
+        if item.doc == to {
+            return Some(item.item);
+        }
+        let (from, to) = (self.index_of(item.doc)?, self.index_of(to)?);
+        let (source, target) = if from < to {
+            let (head, tail) = self.docs.split_at_mut(to);
+            (&head[from], &mut tail[0])
+        } else {
+            let (head, tail) = self.docs.split_at_mut(from);
+            (&tail[0], &mut head[to])
+        };
+        let (source, target) = (&source.font, &mut target.font);
+        match item.item {
+            Selection::Sample(i) => target.copy_sample_from(source, i).map(Selection::Sample),
+            Selection::Instrument(i) => target
+                .copy_instrument_from(source, i)
+                .map(Selection::Instrument),
+            Selection::Preset(i) => target.copy_preset_from(source, i).map(Selection::Preset),
+            Selection::Info => None,
+        }
+    }
+
+    /// A sample or instrument was dropped on an instrument or preset.
+    fn drop_on_zones(&mut self, id: u64, item: &DragItem, parent: Selection, zone: Option<usize>) {
+        let Some(local) = self.bring(item, id) else {
+            return;
+        };
+        let Some(doc) = self.doc_mut(id) else {
+            return;
+        };
+        let (target, new_zones) = match (local, parent) {
+            (Selection::Sample(sample), Selection::Instrument(_)) => {
+                (sample, doc.font.zones_for_sample(sample))
+            }
+            (Selection::Instrument(instrument), Selection::Preset(_)) => {
+                (instrument, vec![Zone::new(instrument)])
+            }
+            _ => return,
+        };
+        let shown = doc.selection == parent;
+        let parent_name = doc.item_name(parent).unwrap_or_default().to_owned();
+        let Some(zones) = doc.zones_mut(parent) else {
+            return;
+        };
+        let status = match zone {
+            Some(zone) => {
+                let Some(existing) = zones.get_mut(zone) else {
+                    return;
+                };
+                existing.target = target;
+                format!("Zone {} now plays {}", zone + 1, item.label)
+            }
+            None => {
+                let first = zones.len();
+                let pair = new_zones.len() > 1;
+                zones.extend(new_zones);
+                if shown {
+                    doc.zone = Some(first);
+                }
+                format!(
+                    "Added {}{} to {parent_name}",
+                    item.label,
+                    if pair { " (both sides of it)" } else { "" }
+                )
+            }
+        };
+        self.status = status;
+    }
+
     fn run_actions(&mut self, ctx: &egui::Context) {
-        for action in std::mem::take(&mut self.actions) {
+        for (id, action) in std::mem::take(&mut self.queue) {
             match action {
-                Action::Select(selection) => self.select(selection),
-                Action::Delete(selection) => {
-                    self.stop_all();
-                    match selection {
-                        Selection::Preset(i) => self.font.remove_preset(i),
-                        Selection::Instrument(i) => self.font.remove_instrument(i),
-                        Selection::Sample(i) => self.font.remove_sample(i),
-                        Selection::Info => {}
+                Action::Select(selection) => {
+                    if let Some(doc) = self.doc_mut(id) {
+                        doc.select(selection);
                     }
                 }
-                Action::Duplicate(selection) => self.duplicate(selection),
+                Action::Delete(selection) => {
+                    self.stop_all();
+                    if let Some(doc) = self.doc_mut(id) {
+                        match selection {
+                            Selection::Preset(i) => doc.font.remove_preset(i),
+                            Selection::Instrument(i) => doc.font.remove_instrument(i),
+                            Selection::Sample(i) => doc.font.remove_sample(i),
+                            Selection::Info => {}
+                        }
+                    }
+                }
+                Action::Duplicate(selection) => {
+                    if let Some(doc) = self.doc_mut(id) {
+                        duplicate(doc, selection);
+                    }
+                }
                 Action::NewPreset => {
-                    let (bank, program) = self.font.free_preset_slot();
-                    self.font.presets.push(Preset {
-                        name: "New preset".to_owned(),
-                        bank,
-                        program,
-                        ..Preset::default()
-                    });
-                    self.select(Selection::Preset(self.font.presets.len() - 1));
+                    if let Some(doc) = self.doc_mut(id) {
+                        let (bank, program) = doc.font.free_preset_slot();
+                        doc.font.presets.push(Preset {
+                            name: "New preset".to_owned(),
+                            bank,
+                            program,
+                            ..Preset::default()
+                        });
+                        doc.select(Selection::Preset(doc.font.presets.len() - 1));
+                    }
                 }
                 Action::NewInstrument => {
-                    self.font.instruments.push(Instrument {
-                        name: "New instrument".to_owned(),
-                        ..Instrument::default()
-                    });
-                    self.select(Selection::Instrument(self.font.instruments.len() - 1));
+                    if let Some(doc) = self.doc_mut(id) {
+                        doc.font.instruments.push(Instrument {
+                            name: "New instrument".to_owned(),
+                            ..Instrument::default()
+                        });
+                        doc.select(Selection::Instrument(doc.font.instruments.len() - 1));
+                    }
                 }
-                Action::InstrumentFromSample(index) => self.instrument_from_sample(index),
+                Action::InstrumentFromSample(index) => {
+                    if let Some(doc) = self.doc_mut(id)
+                        && let Some(instrument) = instrument_from_sample(&mut doc.font, index)
+                    {
+                        // And a preset, so that it can be played right away.
+                        let (bank, program) = doc.font.free_preset_slot();
+                        doc.font.presets.push(Preset {
+                            name: doc.font.instruments[instrument].name.clone(),
+                            bank,
+                            program,
+                            zones: vec![Zone::new(instrument)],
+                            ..Preset::default()
+                        });
+                        doc.select(Selection::Instrument(instrument));
+                    }
+                }
                 Action::PresetFromInstrument(index) => {
-                    let Some(instrument) = self.font.instruments.get(index) else {
-                        continue;
-                    };
-                    let (bank, program) = self.font.free_preset_slot();
-                    self.font.presets.push(Preset {
-                        name: instrument.name.clone(),
-                        bank,
-                        program,
-                        zones: vec![Zone::new(index)],
-                        ..Preset::default()
-                    });
-                    self.select(Selection::Preset(self.font.presets.len() - 1));
+                    if let Some(doc) = self.doc_mut(id)
+                        && let Some(instrument) = doc.font.instruments.get(index)
+                    {
+                        let name = instrument.name.clone();
+                        let (bank, program) = doc.font.free_preset_slot();
+                        doc.font.presets.push(Preset {
+                            name,
+                            bank,
+                            program,
+                            zones: vec![Zone::new(index)],
+                            ..Preset::default()
+                        });
+                        doc.select(Selection::Preset(doc.font.presets.len() - 1));
+                    }
                 }
-                Action::ExportWav(index) => self.export_wav(index, ctx),
-                Action::PickFiles(mode) => self.pick_files(mode, ctx),
+                Action::ExportWav(index) => self.export_wav(id, index, ctx),
+                Action::PickFiles(mode) => self.pick_files(mode, id, ctx),
                 Action::OpenDemo => self.apply_loaded(
                     Loaded {
                         font: crate::demo::font(),
@@ -842,111 +1025,91 @@ impl App {
                         origin: None,
                     },
                     LoadMode::Open,
+                    id,
                 ),
-                Action::PlaySample(index) => self.play_sample(index),
+                Action::PlaySample(index) => self.play_sample(id, index),
                 Action::Stop => self.audio.send(Command::AllOff),
-                Action::NoteOn(key, velocity) => self.note_on(key, velocity),
-                Action::NoteOff(key) => self.note_off(key),
+                Action::NoteOn(key, velocity) => self.press(Source::Map, key, velocity, Some(id)),
+                Action::NoteOff(key) => self.release(Source::Map, key),
+                Action::RemoveUnused => self.dialog = Some(Dialog::RemoveUnused(id)),
+                Action::FreeSlot(index) => {
+                    if let Some(doc) = self.doc_mut(id) {
+                        let slot = doc.font.free_preset_slot();
+                        if let Some(preset) = doc.font.presets.get_mut(index) {
+                            (preset.bank, preset.program) = slot;
+                        }
+                    }
+                }
+                Action::DropOnZones { item, parent, zone } => {
+                    self.drop_on_zones(id, &item, parent, zone);
+                }
+                Action::CopyHere(item) => {
+                    let from = self
+                        .doc(item.doc)
+                        .map_or_else(String::new, |doc| doc.name.clone());
+                    if let Some(local) = self.bring(&item, id) {
+                        if let Some(doc) = self.doc_mut(id) {
+                            doc.select(local);
+                        }
+                        self.status =
+                            format!("Copied the {} {} from {from}", item.item.noun(), item.label);
+                    }
+                }
+                Action::SampleOnPreset { item, preset } => {
+                    self.dialog = Some(Dialog::SampleOnPreset {
+                        doc: id,
+                        item,
+                        preset,
+                    });
+                }
             }
         }
-    }
-
-    fn duplicate(&mut self, selection: Selection) {
-        match selection {
-            Selection::Preset(i) => {
-                let Some(mut preset) = self.font.presets.get(i).cloned() else {
-                    return;
-                };
-                (preset.bank, preset.program) = self.font.free_preset_slot();
-                preset.name = copy_name(&preset.name);
-                self.font.presets.push(preset);
-                self.select(Selection::Preset(self.font.presets.len() - 1));
-            }
-            Selection::Instrument(i) => {
-                let Some(mut instrument) = self.font.instruments.get(i).cloned() else {
-                    return;
-                };
-                instrument.name = copy_name(&instrument.name);
-                self.font.instruments.push(instrument);
-                self.select(Selection::Instrument(self.font.instruments.len() - 1));
-            }
-            Selection::Sample(i) => {
-                let Some(mut sample) = self.font.samples.get(i).cloned() else {
-                    return;
-                };
-                sample.name = copy_name(&sample.name);
-                sample.link = None;
-                sample.kind = SampleKind::Mono;
-                self.font.samples.push(sample);
-                self.select(Selection::Sample(self.font.samples.len() - 1));
-            }
-            Selection::Info => {}
-        }
-    }
-
-    /// Make an instrument (and a preset to play it) out of a sample and its
-    /// stereo partner.
-    fn instrument_from_sample(&mut self, index: usize) {
-        let Some(sample) = self.font.samples.get(index) else {
-            return;
-        };
-        let mut zones = Vec::new();
-        let mut members = vec![index];
-        members.extend(
-            sample
-                .link
-                .filter(|l| *l != index && *l < self.font.samples.len()),
-        );
-        for member in members {
-            let sample = &self.font.samples[member];
-            let mut zone = Zone::new(member);
-            match sample.kind {
-                SampleKind::Left => zone.set(generator::PAN, Some(-500)),
-                SampleKind::Right => zone.set(generator::PAN, Some(500)),
-                _ => {}
-            }
-            if sample.has_loop() {
-                zone.set(generator::SAMPLE_MODES, Some(1));
-            }
-            zones.push(zone);
-        }
-        let name = sample
-            .name
-            .trim_end_matches([' ', '_', '-'])
-            .trim_end_matches(['L', 'R'])
-            .trim_end_matches([' ', '_', '-', '('])
-            .to_owned();
-        let name = if name.is_empty() {
-            sample.name.clone()
-        } else {
-            name
-        };
-        self.font.instruments.push(Instrument {
-            name: name.clone(),
-            zones,
-            ..Instrument::default()
-        });
-        let instrument = self.font.instruments.len() - 1;
-        let (bank, program) = self.font.free_preset_slot();
-        self.font.presets.push(Preset {
-            name,
-            bank,
-            program,
-            zones: vec![Zone::new(instrument)],
-            ..Preset::default()
-        });
-        self.select(Selection::Instrument(instrument));
     }
 
     // ------------------------------------------------------------------------
-    // Top level UI
+    // The frame
+
+    /// Set up what the panes share for this frame.
+    fn begin_session(&mut self) {
+        let cx = &mut self.cx;
+        cx.modal_open = self.dialog.is_some() || self.busy.is_some();
+        cx.drop_handled = false;
+        cx.drop_hint = None;
+        cx.held = self
+            .notes
+            .iter()
+            .map(|note| Held {
+                key: note.key,
+                velocity: note.velocity,
+            })
+            .collect();
+
+        // Follow the playback of the samples on screen.
+        let shown = [Some(self.left), self.right];
+        for (slot, id) in shown.into_iter().enumerate() {
+            let watched = id
+                .and_then(|id| self.docs.iter().find(|doc| doc.id == id))
+                .and_then(|doc| match doc.selection {
+                    Selection::Sample(index) => doc.font.samples.get(index),
+                    _ => None,
+                })
+                .map_or(0, |sample| sample.data.id());
+            let shared = &self.audio.shared;
+            if shared.watched[slot].swap(watched, Ordering::Relaxed) == watched {
+                cx.playheads[slot] = shared.playheads(slot);
+            } else {
+                // What is published is still about the sample shown before.
+                cx.playheads[slot].clear();
+            }
+        }
+    }
 
     fn handle_shortcuts(&mut self, ctx: &egui::Context) {
         if self.busy.is_some() || self.dialog.is_some() {
             return;
         }
         let editing_text = ctx.text_edit_focused();
-        let (undo, redo, open, save) = ctx.input_mut(|i| {
+        let (undo, redo, open, save, close) = ctx.input_mut(|i| {
             // Redo first: its shortcut contains the one for undo.
             let redo =
                 !editing_text && (i.consume_shortcut(&REDO) || i.consume_shortcut(&REDO_ALT));
@@ -956,308 +1119,123 @@ impl App {
                 redo,
                 i.consume_shortcut(&OPEN),
                 i.consume_shortcut(&SAVE),
+                !cfg!(target_arch = "wasm32") && i.consume_shortcut(&CLOSE),
             )
         });
         if undo {
-            self.history.undo(&mut self.font);
+            let doc = self.active_mut();
+            doc.history.undo(&mut doc.font);
         }
         if redo {
-            self.history.redo(&mut self.font);
+            let doc = self.active_mut();
+            doc.history.redo(&mut doc.font);
         }
         if open {
-            self.pick_files(LoadMode::Open, ctx);
+            self.pick_files(LoadMode::Open, self.active_id(), ctx);
         }
         if save {
             self.save_current(ctx);
         }
+        if close {
+            self.request_close(self.active_id());
+        }
         if !ctx.egui_wants_keyboard_input()
-            && let Selection::Sample(index) = self.selection
+            && let Selection::Sample(index) = self.active().selection
             && ctx.input(|i| i.key_pressed(Key::Space))
         {
-            if self.sample_is_playing() {
-                self.audio.send(Command::AllOff);
+            if self.cx.playheads[self.focus].is_empty() {
+                self.play_sample(self.active_id(), index);
             } else {
-                self.play_sample(index);
+                self.audio.send(Command::AllOff);
             }
         }
     }
 
-    fn top_bar(&mut self, ui: &mut egui::Ui) {
-        let ctx = ui.ctx().clone();
-        egui::Panel::top("top_bar").show(ui, |ui| {
-            egui::MenuBar::new().ui(ui, |ui| {
-                ui.menu_button("File", |ui| {
-                    if ui.button("New").clicked() {
-                        self.request_new();
-                    }
-                    if ui
-                        .add(egui::Button::new("Open…").shortcut_text(ctx.format_shortcut(&OPEN)))
-                        .clicked()
-                    {
-                        self.pick_files(LoadMode::Open, &ctx);
-                    }
-                    if ui
-                        .button("Open the demo")
-                        .on_hover_text("A small synthesized SoundFont to play with")
-                        .clicked()
-                    {
-                        self.actions.push(Action::OpenDemo);
-                    }
-                    if ui
-                        .button("Import…")
-                        .on_hover_text("Add SoundFonts, SFZ instruments or audio files to this one")
-                        .clicked()
-                    {
-                        self.pick_files(LoadMode::Import, &ctx);
-                    }
-                    ui.separator();
-                    if ui
-                        .add(egui::Button::new("Save").shortcut_text(ctx.format_shortcut(&SAVE)))
-                        .clicked()
-                    {
-                        self.save_current(&ctx);
-                    }
-                    if ui.button("Save as SF2…").clicked() {
-                        self.save(SaveKind::Sf2, None, &ctx);
-                    }
-                    if ui
-                        .button("Save as SF3…")
-                        .on_hover_text("Compressed with Ogg Vorbis")
-                        .clicked()
-                    {
-                        self.save(SaveKind::Sf3, None, &ctx);
-                    }
-                    if ui
-                        .button("Export as SFZ…")
-                        .on_hover_text(if cfg!(target_arch = "wasm32") {
-                            "One .sfz file per preset plus WAV samples, as a zip archive"
-                        } else {
-                            "One .sfz file per preset plus WAV samples, into a folder"
-                        })
-                        .clicked()
-                    {
-                        self.save(SaveKind::Sfz, None, &ctx);
-                    }
-                    ui.separator();
-                    ui.horizontal(|ui| {
-                        ui.label("SF3 quality");
-                        ui.add(
-                            egui::Slider::new(&mut self.sf3_quality, 0.1..=1.0)
-                                .step_by(0.1)
-                                .fixed_decimals(1),
-                        )
-                        .on_hover_text(
-                            "Ogg Vorbis quality for samples that are not compressed yet.\n\
-                             Samples loaded from an SF3 are kept exactly as they are.",
-                        );
-                    });
-                    if !cfg!(target_arch = "wasm32") {
-                        ui.separator();
-                        if ui.button("Quit").clicked() {
-                            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                        }
-                    }
-                });
+    /// One document, or two side by side.
+    fn panes(&mut self, ui: &mut egui::Ui) {
+        egui::CentralPanel::default()
+            .frame(egui::Frame::NONE)
+            .show(ui, |ui| {
+                let rect = ui.max_rect();
+                if self.right.is_none() {
+                    self.pane(ui, 0, rect);
+                    return;
+                }
+                let split_x = (rect.left() + rect.width() * self.split).round();
+                self.pane(ui, 0, rect.with_max_x(split_x - 1.0));
+                self.pane(ui, 1, rect.with_min_x(split_x + 1.0));
 
-                ui.menu_button("Edit", |ui| {
-                    if ui
-                        .add_enabled(
-                            !self.history.undo.is_empty() || self.font != self.history.baseline,
-                            egui::Button::new("Undo").shortcut_text(ctx.format_shortcut(&UNDO)),
-                        )
-                        .clicked()
-                    {
-                        self.history.undo(&mut self.font);
-                    }
-                    if ui
-                        .add_enabled(
-                            !self.history.redo.is_empty(),
-                            egui::Button::new("Redo").shortcut_text(ctx.format_shortcut(&REDO)),
-                        )
-                        .clicked()
-                    {
-                        self.history.redo(&mut self.font);
-                    }
-                    ui.separator();
-                    if ui.button("New preset").clicked() {
-                        self.actions.push(Action::NewPreset);
-                    }
-                    if ui.button("New instrument").clicked() {
-                        self.actions.push(Action::NewInstrument);
-                    }
-                    ui.separator();
-                    if ui
-                        .button("Remove unused")
-                        .on_hover_text(
-                            "Remove instruments no preset uses and samples no instrument uses",
-                        )
-                        .clicked()
-                    {
-                        let (samples, instruments) = self.font.remove_unused();
-                        self.status =
-                            format!("Removed {samples} sample(s) and {instruments} instrument(s)");
-                    }
-                });
-
-                ui.menu_button("Help", |ui| {
-                    ui.label("Play notes with the keyboard:");
-                    ui.weak("Z S X D C …  and  Q 2 W 3 E …");
-                    ui.weak("Space plays the selected sample");
-                    ui.separator();
-                    ui.hyperlink_to("Source code", REPOSITORY);
-                    if ui.button("About").clicked() {
-                        self.dialog = Some(Dialog::About);
-                    }
-                });
-
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    egui::widgets::global_theme_preference_buttons(ui);
-                    ui.separator();
-                    let title = format!("{}{}", self.name, if self.modified { " •" } else { "" });
-                    if ui
-                        .add(egui::Button::selectable(
-                            self.selection == Selection::Info,
-                            egui::RichText::new(title).strong(),
-                        ))
-                        .on_hover_text("SoundFont information")
-                        .clicked()
-                    {
-                        self.selection = Selection::Info;
-                    }
-                });
-            });
-        });
-    }
-
-    fn status_bar(&mut self, ui: &mut egui::Ui) {
-        egui::Panel::bottom("status_bar").show(ui, |ui| {
-            ui.horizontal(|ui| {
-                if let Some(error) = &self.audio.error {
-                    ui.colored_label(ui.visuals().warn_fg_color, format!("No sound: {error}"));
+                // The divider, which can be dragged.
+                let handle =
+                    egui::Rect::from_x_y_ranges(split_x - 3.0..=split_x + 3.0, rect.y_range());
+                let response = ui
+                    .interact(
+                        handle,
+                        ui.scope_id().with("split"),
+                        egui::Sense::click_and_drag(),
+                    )
+                    .on_hover_and_drag_cursor(egui::CursorIcon::ResizeHorizontal);
+                if response.dragged()
+                    && let Some(pointer) = response.interact_pointer_pos()
+                {
+                    self.split = ((pointer.x - rect.left()) / rect.width()).clamp(0.25, 0.75);
+                }
+                if response.double_clicked() {
+                    self.split = 0.5;
+                }
+                let visuals = ui.visuals();
+                let stroke = if response.hovered() || response.dragged() {
+                    visuals.widgets.hovered.fg_stroke
                 } else {
-                    ui.weak(&self.status);
-                }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let bytes: usize = self.font.samples.iter().map(|s| s.data.memory()).sum();
-                    ui.weak(format!(
-                        "{} presets · {} instruments · {} samples · {:.1} MB",
-                        self.font.presets.len(),
-                        self.font.instruments.len(),
-                        self.font.samples.len(),
-                        bytes as f64 / 1_048_576.0
-                    ));
-                });
+                    visuals.widgets.noninteractive.bg_stroke
+                };
+                ui.painter().vline(split_x, rect.y_range(), stroke);
             });
-        });
     }
 
-    fn dialogs(&mut self, ctx: &egui::Context) {
-        if let Some(busy) = &self.busy {
-            egui::Modal::new(egui::Id::unique("busy")).show(ctx, |ui| {
-                ui.set_width(260.0);
-                ui.horizontal(|ui| {
-                    ui.spinner();
-                    ui.heading(&busy.label);
-                });
-                let total = busy.progress.total.load(Ordering::Relaxed);
-                if total > 0 {
-                    let done = busy.progress.done.load(Ordering::Relaxed);
-                    ui.add(
-                        egui::ProgressBar::new(done as f32 / total as f32)
-                            .text(format!("{done} of {total} samples")),
-                    );
-                }
-            });
-            return;
-        }
-
-        let Some(dialog) = self.dialog.take() else {
+    fn pane(&mut self, ui: &mut egui::Ui, slot: usize, rect: egui::Rect) {
+        let id = match (slot, self.right) {
+            (1, Some(right)) => right,
+            _ => self.left,
+        };
+        let Some(index) = self.index_of(id) else {
             return;
         };
-        let mut keep = true;
-        let mut confirmed = false;
-        let response = egui::Modal::new(egui::Id::unique("dialog")).show(ctx, |ui| {
-            ui.set_width(360.0);
-            match &dialog {
-                Dialog::Confirm(_) => {
-                    ui.heading("Discard changes?");
-                    ui.label(format!("\"{}\" has changes that are not saved.", self.name));
-                    ui.add_space(8.0);
-                    ui.horizontal(|ui| {
-                        if ui.button("Discard").clicked() {
-                            confirmed = true;
-                        }
-                        if ui.button("Cancel").clicked() {
-                            keep = false;
-                        }
-                    });
-                }
-                Dialog::Message { title, lines } => {
-                    ui.heading(title);
-                    egui::ScrollArea::vertical()
-                        .max_height(300.0)
-                        .show(ui, |ui| {
-                            for line in lines {
-                                ui.label(line);
-                            }
-                        });
-                    ui.add_space(8.0);
-                    if ui.button("OK").clicked() {
-                        keep = false;
-                    }
-                }
-                Dialog::About => {
-                    ui.heading(APP_NAME);
-                    ui.label(format!("Version {}", env!("CARGO_PKG_VERSION")));
-                    ui.label("A dirt simple editor for SF2, SF3 and SFZ instruments.");
-                    ui.add_space(4.0);
-                    ui.label("Licensed under MIT or Apache-2.0, at your option.");
-                    ui.hyperlink(REPOSITORY);
-                    ui.add_space(8.0);
-                    if ui.button("Close").clicked() {
-                        keep = false;
-                    }
-                }
-            }
-        });
-        if response.should_close() {
-            keep = false;
+        // Pressing anywhere in a half gives it the focus (but not pressing
+        // on a menu that happens to hang over it).
+        if self.right.is_some()
+            && self.focus != slot
+            && ui.input(|i| i.pointer.any_pressed())
+            && let Some(pointer) = ui.ctx().pointer_interact_pos()
+            && rect.contains(pointer)
+            && ui.ctx().layer_id_at(pointer) == Some(ui.layer_id())
+        {
+            self.release_all();
+            self.focus = slot;
         }
+        self.cx.slot = slot;
+        self.cx.active = self.focus == slot;
 
-        if confirmed {
-            if let Dialog::Confirm(pending) = dialog {
-                self.modified = false;
-                match pending {
-                    Pending::New => self.new_document(),
-                    Pending::Replace(loaded) => self.apply_loaded(*loaded, LoadMode::Open),
-                    Pending::Quit => {
-                        self.quit_confirmed = true;
-                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                    }
-                }
-            }
-        } else if keep {
-            self.dialog = Some(dialog);
-        }
-    }
-
-    fn drop_overlay(ctx: &egui::Context) {
-        if ctx.input(|i| i.raw.hovered_files.is_empty()) {
-            return;
-        }
-        let rect = ctx.content_rect();
-        let painter = ctx.layer_painter(egui::LayerId::new(
-            egui::Order::Foreground,
-            egui::Id::unique("drop_overlay"),
-        ));
-        painter.rect_filled(rect, 0.0, egui::Color32::from_black_alpha(160));
-        painter.text(
-            rect.center(),
-            egui::Align2::CENTER_CENTER,
-            "Drop to open",
-            egui::FontId::proportional(32.0),
-            egui::Color32::WHITE,
+        let mut child = ui.new_child(
+            egui::UiBuilder::new()
+                .id_salt(("pane", slot))
+                .max_rect(rect),
         );
+        child.set_clip_rect(rect.intersect(ui.clip_rect()));
+        let doc = &mut self.docs[index];
+        doc.pane(&mut child, &mut self.cx);
+        doc.pane_drop_zone(&child, &mut self.cx, rect);
+        if self.right.is_some() && self.focus == slot {
+            let accent = ui.visuals().selection.bg_fill;
+            ui.painter().hline(
+                rect.x_range(),
+                rect.top() + 1.0,
+                egui::Stroke::new(2.0, accent),
+            );
+        }
+        for action in self.cx.actions.drain(..) {
+            self.queue.push((id, action));
+        }
     }
 }
 
@@ -1265,44 +1243,86 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.poll_events();
+        self.poll_midi();
         self.handle_dropped_files(&ctx);
-        self.modified = self.font != self.saved;
+        self.fix_panes();
+        for doc in &mut self.docs {
+            doc.refresh();
+        }
 
         // Ask before closing the window on unsaved changes.
-        if ctx.input(|i| i.viewport().close_requested()) && self.modified && !self.quit_confirmed {
+        if ctx.input(|i| i.viewport().close_requested())
+            && self.docs.iter().any(|doc| doc.modified)
+            && !self.quit_confirmed
+        {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.dialog = Some(Dialog::Confirm(Pending::Quit));
         }
 
+        self.begin_session();
         self.handle_shortcuts(&ctx);
         self.top_bar(ui);
+        self.tab_bar(ui);
         self.status_bar(ui);
         self.keyboard_panel(ui);
-        self.list_panel(ui);
-        egui::CentralPanel::default().show(ui, |ui| self.editor(ui));
+        self.panes(ui);
         self.dialogs(&ctx);
         Self::drop_overlay(&ctx);
+        dnd::paint_dragged(&ctx, self.cx.drop_hint.as_ref());
 
         self.run_actions(&ctx);
-        self.validate_selection();
+        self.fix_panes();
         self.computer_keyboard(&ctx);
 
         let settled = !ctx.egui_is_using_pointer() && !ctx.text_edit_focused();
-        self.history.observe(&self.font, settled);
+        for doc in &mut self.docs {
+            doc.validate_selection();
+            doc.history.observe(&doc.font, settled);
+        }
 
         if self.audio.is_playing() {
             ctx.request_repaint();
         }
-        let title = format!(
-            "{}{} — {APP_NAME}",
-            self.name,
-            if self.modified { " •" } else { "" }
-        );
+        let title = format!("{} — {APP_NAME}", self.active().title());
         if title != self.title {
             platform::set_title(&ctx, &title);
-            platform::warn_before_leaving(self.modified);
             self.title = title;
         }
+        platform::warn_before_leaving(self.docs.iter().any(|doc| doc.modified));
+    }
+}
+
+/// Load files and report the outcome. Opening several SoundFonts at once
+/// gives each a tab of its own; everything else is taken as one.
+fn load_and_send(files: Vec<import::InputFile>, mode: LoadMode, doc: u64, send: &impl Fn(Event)) {
+    let groups = if mode == LoadMode::Open {
+        import::split(files)
+    } else {
+        vec![files]
+    };
+    if groups.is_empty() {
+        // Nothing readable: let the loader say so.
+        send(Event::Loaded {
+            result: import::load(Vec::new()),
+            mode,
+            doc,
+        });
+    }
+    for files in groups {
+        send(Event::Loaded {
+            result: import::load(files),
+            mode,
+            doc,
+        });
+    }
+}
+
+/// "1 sample", "3 samples".
+fn count(n: usize, noun: &str) -> String {
+    if n == 1 {
+        format!("1 {noun}")
+    } else {
+        format!("{n} {noun}s")
     }
 }
 
@@ -1314,6 +1334,65 @@ fn sfz_safe_name(name: &str) -> String {
     name.chars()
         .map(|c| if "\\/:*?\"<>|".contains(c) { '_' } else { c })
         .collect()
+}
+
+fn duplicate(doc: &mut Document, selection: Selection) {
+    let font = &mut doc.font;
+    let copy = match selection {
+        Selection::Preset(i) => {
+            let Some(mut preset) = font.presets.get(i).cloned() else {
+                return;
+            };
+            (preset.bank, preset.program) = font.free_preset_slot_from(preset.bank);
+            preset.name = copy_name(&preset.name);
+            font.presets.push(preset);
+            Selection::Preset(font.presets.len() - 1)
+        }
+        Selection::Instrument(i) => {
+            let Some(mut instrument) = font.instruments.get(i).cloned() else {
+                return;
+            };
+            instrument.name = copy_name(&instrument.name);
+            font.instruments.push(instrument);
+            Selection::Instrument(font.instruments.len() - 1)
+        }
+        Selection::Sample(i) => {
+            let Some(mut sample) = font.samples.get(i).cloned() else {
+                return;
+            };
+            sample.name = copy_name(&sample.name);
+            sample.link = None;
+            sample.kind = SampleKind::Mono;
+            font.samples.push(sample);
+            Selection::Sample(font.samples.len() - 1)
+        }
+        Selection::Info => return,
+    };
+    doc.select(copy);
+}
+
+/// Make an instrument out of a sample and its stereo partner. Returns the
+/// index of the instrument.
+fn instrument_from_sample(font: &mut SoundFont, index: usize) -> Option<usize> {
+    let sample = font.samples.get(index)?;
+    let name = sample
+        .name
+        .trim_end_matches([' ', '_', '-'])
+        .trim_end_matches(['L', 'R'])
+        .trim_end_matches([' ', '_', '-', '('])
+        .to_owned();
+    let name = if name.is_empty() || sample.link.is_none() {
+        sample.name.clone()
+    } else {
+        name
+    };
+    let zones = font.zones_for_sample(index);
+    font.instruments.push(Instrument {
+        name,
+        zones,
+        ..Instrument::default()
+    });
+    Some(font.instruments.len() - 1)
 }
 
 /// Read a dropped file, or all the interesting files in a dropped folder.
@@ -1394,5 +1473,40 @@ async fn write_font(
             .await;
             platform::write_files(target, sfz::write(font)).await
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{Sample, SampleData};
+
+    #[test]
+    fn an_instrument_made_from_half_a_pair_plays_both_halves() {
+        let mut left = Sample::new("Piano C4 L", SampleData::from_i16(vec![0; 8]), 44100);
+        left.kind = SampleKind::Left;
+        left.link = Some(1);
+        let mut right = Sample::new("Piano C4 R", SampleData::from_i16(vec![0; 8]), 44100);
+        right.kind = SampleKind::Right;
+        right.link = Some(0);
+        let mono = Sample::new("Bell", SampleData::from_i16(vec![0; 8]), 44100);
+        let mut font = SoundFont {
+            samples: vec![left, right, mono],
+            ..SoundFont::default()
+        };
+        assert_eq!(instrument_from_sample(&mut font, 0), Some(0));
+        assert_eq!(font.instruments[0].name, "Piano C4");
+        assert_eq!(font.instruments[0].zones.len(), 2);
+        // A name that just happens to end in L or R is left alone.
+        font.samples[2].name = "Bell".to_owned();
+        assert_eq!(instrument_from_sample(&mut font, 2), Some(1));
+        assert_eq!(font.instruments[1].name, "Bell");
+        assert_eq!(instrument_from_sample(&mut font, 9), None);
+    }
+
+    #[test]
+    fn notes_from_different_sources_have_ids_of_their_own() {
+        assert_ne!(note_id(Source::Mouse, 60), note_id(Source::Midi, 60));
+        assert!(note_id(Source::Map, 127) < WATCHED_NOTE);
     }
 }

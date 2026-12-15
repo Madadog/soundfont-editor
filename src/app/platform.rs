@@ -18,6 +18,16 @@ pub enum SaveTarget {
 }
 
 impl SaveTarget {
+    /// Where it is, in full.
+    pub fn location(&self) -> String {
+        match self {
+            #[cfg(not(target_arch = "wasm32"))]
+            Self::File(path) | Self::Folder(path) => path.display().to_string(),
+            #[cfg(target_arch = "wasm32")]
+            Self::Download(name) => name.clone(),
+        }
+    }
+
     pub fn display_name(&self) -> String {
         match self {
             #[cfg(not(target_arch = "wasm32"))]
