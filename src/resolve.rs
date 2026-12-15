@@ -26,10 +26,9 @@ impl Region<'_> {
             .or_else(|| self.global.get(id))
             .map_or_else(|| i32::from(generator::default_value(id)), i32::from);
         let offset = match self.preset {
-            Some((zone, global)) if !def.is_some_and(|d| d.instrument_only) => zone
-                .get(id)
-                .or_else(|| global.get(id))
-                .map_or(0, i32::from),
+            Some((zone, global)) if !def.is_some_and(|d| d.instrument_only) => {
+                zone.get(id).or_else(|| global.get(id)).map_or(0, i32::from)
+            }
             _ => 0,
         };
         let value = base + offset;
@@ -133,7 +132,7 @@ pub fn cents_to_hz(cents: i32) -> f64 {
 }
 
 pub fn hz_to_cents(hz: f64) -> i32 {
-    (1200.0 * (hz.max(0.001) / 8.176).log2()).round() as i32
+    (1200.0 * (hz.max(1e-6) / 8.176).log2()).round() as i32
 }
 
 /// SoundFont synthesizers traditionally apply only 40% of the stated

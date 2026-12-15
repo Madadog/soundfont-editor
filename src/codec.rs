@@ -4,6 +4,7 @@
 use std::io::Cursor;
 use std::num::{NonZeroU8, NonZeroU32};
 
+use crate::model::{Sample, SampleData, SampleKind};
 use crate::riff;
 use crate::sample_data::Pcm;
 
@@ -44,6 +45,46 @@ pub fn decode(bytes: &[u8]) -> Result<AudioFile, String> {
     } else {
         Err("unsupported audio format (WAV, FLAC and Ogg Vorbis are supported)".to_owned())
     }
+}
+
+/// Turn an audio file into samples: one for mono, a linked left/right pair
+/// for stereo (further channels are dropped). `first_index` is the index the
+/// first of them will have in the SoundFont, which the stereo links need.
+pub fn samples_from_audio(name: &str, audio: &AudioFile, first_index: usize) -> Vec<Sample> {
+    let stereo = audio.channels.len() >= 2;
+    let frames = audio.frames() as u32;
+    audio
+        .channels
+        .iter()
+        .take(2)
+        .enumerate()
+        .map(|(channel, pcm)| {
+            let name = match (stereo, channel) {
+                (false, _) => name.to_owned(),
+                (true, 0) => format!("{name} L"),
+                (true, _) => format!("{name} R"),
+            };
+            let mut sample =
+                Sample::new(name, SampleData::from_pcm(pcm.clone()), audio.sample_rate);
+            sample.original_key = audio.root_key.unwrap_or(60);
+            sample.pitch_correction = audio.fine_tune.unwrap_or(0);
+            if let Some((start, end)) = audio.loop_points
+                && start < end.min(frames)
+            {
+                sample.loop_start = start;
+                sample.loop_end = end.min(frames);
+            }
+            if stereo {
+                sample.kind = if channel == 0 {
+                    SampleKind::Left
+                } else {
+                    SampleKind::Right
+                };
+                sample.link = Some(first_index + 1 - channel);
+            }
+            sample
+        })
+        .collect()
 }
 
 /// File extensions [`decode`] understands.

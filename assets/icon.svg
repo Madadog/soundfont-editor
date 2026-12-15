@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <rect width="256" height="256" rx="52" fill="#1f6feb"/>
+  <!-- a waveform -->
+  <path d="M28 92 q14 -56 28 0 t28 0 t28 0 t28 0 t28 0 t28 0 t28 0" fill="none" stroke="#fff" stroke-width="12" stroke-linecap="round"/>
+  <!-- piano keys -->
+  <g>
+    <rect x="28" y="136" width="200" height="92" rx="10" fill="#fff"/>
+    <g stroke="#1f6feb" stroke-width="5">
+      <line x1="68" y1="136" x2="68" y2="228"/>
+      <line x1="108" y1="136" x2="108" y2="228"/>
+      <line x1="148" y1="136" x2="148" y2="228"/>
+      <line x1="188" y1="136" x2="188" y2="228"/>
+    </g>
+    <g fill="#0b2f6b">
+      <rect x="55" y="136" width="26" height="54" rx="4"/>
+      <rect x="95" y="136" width="26" height="54" rx="4"/>
+      <rect x="175" y="136" width="26" height="54" rx="4"/>
+    </g>
+  </g>
+</svg>

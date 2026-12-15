@@ -8,9 +8,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, AtomicU32, AtomicUsize, Ordering};
 
 use crate::model::{SampleData, SoundFont, generator as g};
-use crate::resolve::{
-    self, ATTENUATION_DB_PER_CB, Region, cents_to_hz, timecents_to_seconds,
-};
+use crate::resolve::{self, ATTENUATION_DB_PER_CB, Region, cents_to_hz, timecents_to_seconds};
 
 /// What a played note sounds through.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -64,8 +62,13 @@ pub struct VoiceSpec {
 
 pub enum Command {
     /// Start a note. `id` identifies it for the matching `NoteOff`.
-    NoteOn { id: u32, voices: Vec<VoiceSpec> },
-    NoteOff { id: u32 },
+    NoteOn {
+        id: u32,
+        voices: Vec<VoiceSpec>,
+    },
+    NoteOff {
+        id: u32,
+    },
     AllOff,
 }
 
@@ -115,7 +118,14 @@ fn sample_voices(font: &SoundFont, index: usize, key: u8, velocity: u8) -> Vec<V
         .and_then(|l| font.samples.get(l));
     let mut voices = Vec::new();
     for (s, pan) in [
-        (Some(sample), if partner.is_some() { pan_of(sample.kind) } else { 0.0 }),
+        (
+            Some(sample),
+            if partner.is_some() {
+                pan_of(sample.kind)
+            } else {
+                0.0
+            },
+        ),
         (partner, partner.map_or(0.0, |p| pan_of(p.kind))),
     ] {
         let Some(s) = s else { continue };
@@ -124,8 +134,8 @@ fn sample_voices(font: &SoundFont, index: usize, key: u8, velocity: u8) -> Vec<V
             continue;
         }
         s.data.pcm();
-        let cents = (f64::from(key) - f64::from(s.original_key)) * 100.0
-            + f64::from(s.pitch_correction);
+        let cents =
+            (f64::from(key) - f64::from(s.original_key)) * 100.0 + f64::from(s.pitch_correction);
         voices.push(VoiceSpec {
             data: s.data.clone(),
             start: 0,
@@ -425,7 +435,8 @@ impl Voice {
 
             for (i, frame) in block.chunks_mut(channels).enumerate() {
                 if looping && self.position >= loop_end as f64 {
-                    self.position -= ((self.position - loop_start as f64) / loop_len).floor() * loop_len;
+                    self.position -=
+                        ((self.position - loop_start as f64) / loop_len).floor() * loop_len;
                 }
                 let index = self.position as usize;
                 if index >= end {
@@ -439,7 +450,10 @@ impl Voice {
                     index + 1
                 };
                 let a = f32::from(pcm[index]);
-                let b = pcm.get(next).filter(|_| next < end).map_or(0.0, |s| f32::from(*s));
+                let b = pcm
+                    .get(next)
+                    .filter(|_| next < end)
+                    .map_or(0.0, |s| f32::from(*s));
                 let t = (self.position - index as f64) as f32;
                 let mut value = (a + (b - a) * t) / 32768.0;
                 self.position += step;
@@ -509,7 +523,8 @@ impl Synth {
                 for spec in voices {
                     if spec.exclusive_class != 0 {
                         for voice in &mut self.voices {
-                            if voice.spec.exclusive_class == spec.exclusive_class && voice.id != id {
+                            if voice.spec.exclusive_class == spec.exclusive_class && voice.id != id
+                            {
                                 voice.choke();
                             }
                         }
@@ -576,7 +591,9 @@ mod tests {
 
     fn font() -> SoundFont {
         let data: Vec<i16> = (0..4410)
-            .map(|i| ((f64::from(i) * 441.0 / 44100.0 * std::f64::consts::TAU).sin() * 30000.0) as i16)
+            .map(|i| {
+                ((f64::from(i) * 441.0 / 44100.0 * std::f64::consts::TAU).sin() * 30000.0) as i16
+            })
             .collect();
         let mut sample = Sample::new("sine", SampleData::from_i16(data), 44100);
         sample.loop_start = 1000;

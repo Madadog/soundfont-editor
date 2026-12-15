@@ -1,0 +1,3 @@
+[build]
+# The file names carry a hash, so browsers never serve a stale build.
+filehash = true

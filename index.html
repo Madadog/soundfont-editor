@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+    <meta name="description" content="A dirt simple SoundFont editor for SF2, SF3 and SFZ, running in your browser." />
+    <title>SoundFont Editor</title>
+
+    <link data-trunk rel="rust" data-bin="soundfont-editor" data-wasm-opt="2" />
+    <base data-trunk-public-url />
+    <link data-trunk rel="icon" href="assets/icon.svg" type="image/svg+xml" />
+
+    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f8f8f8" />
+    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#1b1b1b" />
+
+    <style>
+        html {
+            /* Remove touch delay: */
+            touch-action: manipulation;
+        }
+
+        body {
+            /* Shown until the app has started. */
+            background: #f8f8f8;
+        }
+
+        @media (prefers-color-scheme: dark) {
+            body {
+                background: #1b1b1b;
+            }
+        }
+
+        html,
+        body {
+            overflow: hidden;
+            margin: 0 !important;
+            padding: 0 !important;
+            height: 100%;
+            width: 100%;
+        }
+
+        canvas {
+            display: block;
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+        }
+
+        .centered {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            color: #888;
+            font-size: 18px;
+            font-family: system-ui, sans-serif;
+            text-align: center;
+        }
+    </style>
+</head>
+
+<body>
+    <!-- The id is used in main.rs. -->
+    <canvas id="the_canvas_id"></canvas>
+
+    <!-- Removed by main.rs once the app runs. -->
+    <div class="centered" id="loading_text">
+        <noscript>This app needs JavaScript and WebAssembly.</noscript>
+        <p>Loading SoundFont Editor…</p>
+    </div>
+</body>
+</html>

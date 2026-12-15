@@ -5,8 +5,7 @@
 //! loop points are relative to the start of the sample.
 
 use crate::model::{
-    Info, Instrument, Modulator, Preset, Sample, SampleData, SampleKind, SoundFont, Zone,
-    generator,
+    Info, Instrument, Modulator, Preset, Sample, SampleData, SampleKind, SoundFont, Zone, generator,
 };
 use crate::riff::{self, u16_at, u32_at};
 use crate::sample_data::Pcm;
@@ -25,7 +24,9 @@ const SAMPLE_PADDING: usize = 46;
 pub enum Format {
     Sf2,
     /// Ogg Vorbis compressed, with a quality from 0.0 to 1.0.
-    Sf3 { quality: f32 },
+    Sf3 {
+        quality: f32,
+    },
 }
 
 // ----------------------------------------------------------------------------
@@ -109,7 +110,15 @@ pub fn read(bytes: &[u8]) -> Result<(SoundFont, Vec<String>), String> {
     let preset_count = (hydra.phdr.len() / 38).saturating_sub(1);
 
     let samples = (0..sample_count)
-        .map(|i| read_sample(&hydra.shdr[i * 46..i * 46 + 46], smpl, sm24, sample_count, &mut warnings))
+        .map(|i| {
+            read_sample(
+                &hydra.shdr[i * 46..i * 46 + 46],
+                smpl,
+                sm24,
+                sample_count,
+                &mut warnings,
+            )
+        })
         .collect();
 
     let ibags = read_pairs(hydra.ibag);
@@ -234,7 +243,9 @@ fn read_sample(
     };
 
     let (data, loop_start, loop_end) = if kind_bits & TYPE_ROM != 0 {
-        warnings.push(format!("Sample \"{name}\" lives in a ROM and has no audio."));
+        warnings.push(format!(
+            "Sample \"{name}\" lives in a ROM and has no audio."
+        ));
         (SampleData::empty(), 0, 0)
     } else if kind_bits & TYPE_VORBIS != 0 {
         let data = match smpl.get(start..end.max(start)) {
@@ -444,7 +455,13 @@ pub fn write(font: &SoundFont, format: Format) -> Result<Vec<u8>, String> {
             let start = out.len() - smpl_start;
             out.extend_from_slice(&ogg);
             let end = out.len() - smpl_start;
-            placed.push((start, end, sample.loop_start, sample.loop_end, kind | TYPE_VORBIS));
+            placed.push((
+                start,
+                end,
+                sample.loop_start,
+                sample.loop_end,
+                kind | TYPE_VORBIS,
+            ));
         } else {
             if (out.len() - smpl_start) % 2 == 1 {
                 out.push(0);
@@ -711,7 +728,9 @@ pub(crate) mod tests {
     pub(crate) fn test_font() -> SoundFont {
         let wave = |frames: usize, freq: f64| -> Vec<i16> {
             (0..frames)
-                .map(|i| ((i as f64 * freq / 44100.0 * std::f64::consts::TAU).sin() * 16000.0) as i16)
+                .map(|i| {
+                    ((i as f64 * freq / 44100.0 * std::f64::consts::TAU).sin() * 16000.0) as i16
+                })
                 .collect()
         };
         let mut left = Sample::new("Piano L", SampleData::from_i16(wave(9000, 220.0)), 44100);
@@ -826,7 +845,9 @@ pub(crate) mod tests {
     #[test]
     fn sf2_roundtrip_24bit() {
         let mut font = test_font();
-        let samples: Vec<i32> = (0..2000).map(|i| (i * 7919) % 8_000_000 - 4_000_000).collect();
+        let samples: Vec<i32> = (0..2000)
+            .map(|i| (i * 7919) % 8_000_000 - 4_000_000)
+            .collect();
         font.samples[2].data = SampleData::from_pcm(Pcm::from_24bit(&samples));
         let bytes = write(&font, Format::Sf2).expect("writes");
         let (read_back, _) = read(&bytes).expect("reads");
@@ -864,7 +885,11 @@ pub(crate) mod tests {
                 .map(|(a, b)| (f64::from(*a) - f64::from(*b)).powi(2))
                 .sum();
             let signal: f64 = a.iter().map(|a| f64::from(*a).powi(2)).sum();
-            assert!(signal / noise.max(1.0) > 50.0, "sample {} is too noisy", x.name);
+            assert!(
+                signal / noise.max(1.0) > 50.0,
+                "sample {} is too noisy",
+                x.name
+            );
         }
 
         // And SF3 → SF2 → read works too.

@@ -7,10 +7,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use crate::codec;
-use crate::model::{
-    Info, Instrument, Preset, Sample, SampleData, SampleKind, SoundFont, Zone, generator as g,
-    parse_note,
-};
+use crate::model::{Info, Instrument, Preset, Sample, SoundFont, Zone, generator as g, parse_note};
 use crate::resolve::{
     self, ATTENUATION_DB_PER_CB, Region, cents_to_hz, hz_to_cents, seconds_to_timecents,
     timecents_to_seconds,
@@ -142,9 +139,10 @@ impl FileSource for DirFiles {
                 continue;
             }
             let wanted = part.to_lowercase();
-            let entry = std::fs::read_dir(&current).ok()?.flatten().find(|entry| {
-                entry.file_name().to_string_lossy().to_lowercase() == wanted
-            })?;
+            let entry = std::fs::read_dir(&current)
+                .ok()?
+                .flatten()
+                .find(|entry| entry.file_name().to_string_lossy().to_lowercase() == wanted)?;
             current = entry.path();
         }
         std::fs::read(current).ok()
@@ -185,12 +183,14 @@ impl Parser {
             if let Some(rest) = trimmed.strip_prefix("#include") {
                 let path = rest.trim().trim_matches('"');
                 if depth >= 8 {
-                    self.warnings.push("#include is nested too deeply.".to_owned());
+                    self.warnings
+                        .push("#include is nested too deeply.".to_owned());
                 } else if let Some(data) = files.read(path) {
                     let included = String::from_utf8_lossy(&data).into_owned();
                     self.parse(&included, files, depth + 1);
                 } else {
-                    self.warnings.push(format!("Included file not found: {path}"));
+                    self.warnings
+                        .push(format!("Included file not found: {path}"));
                 }
             } else if let Some(rest) = trimmed.strip_prefix("#define") {
                 let mut parts = rest.split_whitespace();
@@ -200,7 +200,8 @@ impl Parser {
                     self.defines.retain(|(n, _)| n != name);
                     self.defines.push((name.to_owned(), value.to_owned()));
                     // Longer names first, so `$ab` is not mistaken for `$a`.
-                    self.defines.sort_by_key(|(n, _)| std::cmp::Reverse(n.len()));
+                    self.defines
+                        .sort_by_key(|(n, _)| std::cmp::Reverse(n.len()));
                 }
             } else {
                 self.parse_line(trimmed);
@@ -312,10 +313,7 @@ fn num(opcodes: &Opcodes, key: &str) -> Option<f64> {
 }
 
 fn key_num(opcodes: &Opcodes, key: &str) -> Option<i32> {
-    opcodes
-        .get(key)
-        .and_then(|v| parse_note(v))
-        .map(i32::from)
+    opcodes.get(key).and_then(|v| parse_note(v)).map(i32::from)
 }
 
 fn to_i16(value: f64) -> i16 {
@@ -335,7 +333,11 @@ pub fn read(text: &str, name: &str, files: &dyn FileSource) -> (SoundFont, Vec<S
         ..
     } = parser;
 
-    let default_path = parsed.control.get("default_path").cloned().unwrap_or_default();
+    let default_path = parsed
+        .control
+        .get("default_path")
+        .cloned()
+        .unwrap_or_default();
     let key_shift = num(&parsed.control, "note_offset").unwrap_or(0.0) as i32
         + 12 * num(&parsed.control, "octave_offset").unwrap_or(0.0) as i32;
 
@@ -393,35 +395,17 @@ pub fn read(text: &str, name: &str, files: &dyn FileSource) -> (SoundFont, Vec<S
             let stem = stem.rsplit('/').next().unwrap_or(&stem);
             let stem = stem.rsplit_once('.').map_or(stem, |(s, _)| s);
             let first = font.samples.len();
-            let stereo = audio.channels.len() >= 2;
-            for (channel, pcm) in audio.channels.iter().take(2).enumerate() {
-                let mut sample = Sample::new(
-                    if stereo {
-                        format!("{stem} {}", if channel == 0 { "L" } else { "R" })
-                    } else {
-                        stem.to_owned()
-                    },
-                    SampleData::from_pcm(pcm.clone()),
-                    audio.sample_rate,
-                );
-                sample.original_key = center
-                    .map(|c| (c + key_shift).clamp(0, 127) as u8)
-                    .or(audio.root_key)
-                    .unwrap_or(60);
-                if center.is_none() {
-                    sample.pitch_correction = audio.fine_tune.unwrap_or(0);
+            for mut sample in codec::samples_from_audio(stem, &audio, first) {
+                if let Some(center) = center {
+                    // An explicit key center replaces what the file says.
+                    sample.original_key = (center + key_shift).clamp(0, 127) as u8;
+                    sample.pitch_correction = 0;
                 }
-                if let Some((start, end)) = audio.loop_points.or(region_loop) {
+                if !sample.has_loop()
+                    && let Some((start, end)) = region_loop
+                {
                     sample.loop_start = start;
                     sample.loop_end = end.min(audio.frames() as u32);
-                }
-                if stereo {
-                    sample.kind = if channel == 0 {
-                        SampleKind::Left
-                    } else {
-                        SampleKind::Right
-                    };
-                    sample.link = Some(first + 1 - channel);
                 }
                 font.samples.push(sample);
             }
@@ -499,7 +483,10 @@ fn region_to_zone(region: &Opcodes, sample: &Sample, center: Option<i32>, key_sh
     if let Some(track) = num(region, "pitch_keytrack")
         && track.round() != 100.0
     {
-        zone.set(g::SCALE_TUNING, Some(track.round().clamp(0.0, 1200.0) as i16));
+        zone.set(
+            g::SCALE_TUNING,
+            Some(track.round().clamp(0.0, 1200.0) as i16),
+        );
     }
 
     if let Some(volume) = num(region, "volume") {
@@ -614,7 +601,10 @@ fn region_to_zone(region: &Opcodes, sample: &Sample, center: Option<i32>, key_sh
         if let Some(resonance) = num(region, "resonance")
             && resonance > 0.0
         {
-            zone.set(g::INITIAL_FILTER_Q, Some(to_i16((resonance * 10.0).min(960.0))));
+            zone.set(
+                g::INITIAL_FILTER_Q,
+                Some(to_i16((resonance * 10.0).min(960.0))),
+            );
         }
     }
 
@@ -624,7 +614,10 @@ fn region_to_zone(region: &Opcodes, sample: &Sample, center: Option<i32>, key_sh
     {
         zone.set(g::VIB_LFO_TO_PITCH, Some(to_i16(depth)));
         if let Some(freq) = num(region, "pitchlfo_freq") {
-            zone.set(g::FREQ_VIB_LFO, Some(hz_to_cents(freq).clamp(-16000, 4500) as i16));
+            zone.set(
+                g::FREQ_VIB_LFO,
+                Some(hz_to_cents(freq).clamp(-16000, 4500) as i16),
+            );
         }
     } else {
         zone.gens.remove(&g::DELAY_VIB_LFO);
@@ -748,7 +741,10 @@ pub fn write(font: &SoundFont) -> Vec<(String, Vec<u8>)> {
             }
             let file = sample_files[region.sample]
                 .get_or_insert_with(|| {
-                    format!("{}.wav", unique(safe_file_name(&sample.name), &mut taken_samples))
+                    format!(
+                        "{}.wav",
+                        unique(safe_file_name(&sample.name), &mut taken_samples)
+                    )
                 })
                 .clone();
             text.push_str(&region_to_sfz(&region, sample, &file));
@@ -767,7 +763,9 @@ pub fn write(font: &SoundFont) -> Vec<(String, Vec<u8>)> {
 
     for (sample, file) in font.samples.iter().zip(&sample_files) {
         if let Some(file) = file {
-            let loop_points = sample.has_loop().then_some((sample.loop_start, sample.loop_end));
+            let loop_points = sample
+                .has_loop()
+                .then_some((sample.loop_start, sample.loop_end));
             let wav = codec::encode_wav(
                 sample.data.pcm(),
                 sample.sample_rate,
@@ -817,7 +815,10 @@ fn region_to_sfz(region: &Region<'_>, sample: &Sample, file: &str) -> String {
 
     let attenuation = region.value(g::INITIAL_ATTENUATION);
     if attenuation != 0 {
-        put("volume", fmt(-f64::from(attenuation) * ATTENUATION_DB_PER_CB));
+        put(
+            "volume",
+            fmt(-f64::from(attenuation) * ATTENUATION_DB_PER_CB),
+        );
     }
     let pan = region.value(g::PAN);
     if pan != 0 {
@@ -845,7 +846,12 @@ fn region_to_sfz(region: &Region<'_>, sample: &Sample, file: &str) -> String {
     if (mode == 1 || mode == 3) && loop_start >= 0 && loop_end > loop_start && loop_end <= frames {
         put(
             "loop_mode",
-            if mode == 1 { "loop_continuous" } else { "loop_sustain" }.to_owned(),
+            if mode == 1 {
+                "loop_continuous"
+            } else {
+                "loop_sustain"
+            }
+            .to_owned(),
         );
         put("loop_start", loop_start.to_string());
         put("loop_end", (loop_end - 1).to_string());
@@ -868,7 +874,10 @@ fn region_to_sfz(region: &Region<'_>, sample: &Sample, file: &str) -> String {
     }
     let sustain = region.value(g::SUSTAIN_VOL_ENV);
     if sustain > 0 {
-        put("ampeg_sustain", fmt(100.0 * 10f64.powf(-f64::from(sustain) / 200.0)));
+        put(
+            "ampeg_sustain",
+            fmt(100.0 * 10f64.powf(-f64::from(sustain) / 200.0)),
+        );
     }
 
     let cutoff = region.value(g::INITIAL_FILTER_FC);
@@ -884,7 +893,10 @@ fn region_to_sfz(region: &Region<'_>, sample: &Sample, file: &str) -> String {
     let vibrato = region.value(g::VIB_LFO_TO_PITCH);
     if vibrato != 0 {
         put("pitchlfo_depth", vibrato.to_string());
-        put("pitchlfo_freq", fmt(cents_to_hz(region.value(g::FREQ_VIB_LFO))));
+        put(
+            "pitchlfo_freq",
+            fmt(cents_to_hz(region.value(g::FREQ_VIB_LFO))),
+        );
         let delay = timecents_to_seconds(region.value(g::DELAY_VIB_LFO));
         if delay > 0.0 {
             put("pitchlfo_delay", fmt(delay));
@@ -913,6 +925,7 @@ fn region_to_sfz(region: &Region<'_>, sample: &Sample, file: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::SampleKind;
     use crate::sample_data::Pcm;
 
     fn wav(frames: usize, loop_points: Option<(u32, u32)>) -> Vec<u8> {
@@ -988,7 +1001,10 @@ mod tests {
         assert_eq!(looped.key_range, Some((72, 72)));
         assert_eq!(font.samples[looped.target].original_key, 72);
         assert_eq!(
-            (font.samples[looped.target].loop_start, font.samples[looped.target].loop_end),
+            (
+                font.samples[looped.target].loop_start,
+                font.samples[looped.target].loop_end
+            ),
             (500, 1500)
         );
         assert_eq!(looped.get(g::SAMPLE_MODES), Some(1));
@@ -1006,7 +1022,10 @@ mod tests {
         assert_eq!(left.get(g::INITIAL_ATTENUATION), None);
         assert_eq!(left.get(g::COARSE_TUNE), Some(13));
         assert_eq!(left.get(g::FINE_TUNE), Some(50));
-        assert_eq!(left.get(g::ATTACK_VOL_ENV), Some(seconds_to_timecents(0.2) as i16));
+        assert_eq!(
+            left.get(g::ATTACK_VOL_ENV),
+            Some(seconds_to_timecents(0.2) as i16)
+        );
         assert_eq!(left.get(g::SUSTAIN_VOL_ENV), Some(60));
         assert_eq!(left.get(g::EXCLUSIVE_CLASS), Some(3));
         assert_eq!(left.get(g::START_ADDRS_OFFSET), Some(100));
