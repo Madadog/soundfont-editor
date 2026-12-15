@@ -553,9 +553,9 @@ impl App {
             + W_DELETE
             + columns.iter().map(|c| c.2).sum::<f32>()
             + spacing * (columns.len() + 4) as f32
-            + 16.0;
+            + 4.0;
         // The name column takes what is left, within reason.
-        let w_target = (ui.available_width() - fixed_width).clamp(120.0, 300.0);
+        let w_target = (ui.available_width() - fixed_width).clamp(100.0, 300.0);
         let table_width = fixed_width + w_target;
         let mut delete = None;
         let selected_zone = &mut self.zone;
