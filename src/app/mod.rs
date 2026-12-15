@@ -390,14 +390,14 @@ impl App {
                     }));
                 let instrument = &mut self.font.instruments[index];
                 self.zone = Some(instrument.zones.len());
-                for sample in first..self.font.samples.len() {
-                    let mut zone = Zone::new(sample);
-                    match self.font.samples[sample].kind {
+                for (index, sample) in self.font.samples.iter().enumerate().skip(first) {
+                    let mut zone = Zone::new(index);
+                    match sample.kind {
                         SampleKind::Left => zone.set(generator::PAN, Some(-500)),
                         SampleKind::Right => zone.set(generator::PAN, Some(500)),
                         _ => {}
                     }
-                    if self.font.samples[sample].has_loop() {
+                    if sample.has_loop() {
                         zone.set(generator::SAMPLE_MODES, Some(1));
                     }
                     instrument.zones.push(zone);

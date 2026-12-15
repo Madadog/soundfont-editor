@@ -197,7 +197,9 @@ fn read_str(data: &[u8]) -> String {
 }
 
 fn read_pairs(data: &[u8]) -> Vec<(u16, u16)> {
-    data.chunks_exact(4)
+    data.as_chunks::<4>()
+        .0
+        .iter()
         .map(|b| {
             (
                 u16::from_le_bytes([b[0], b[1]]),
@@ -208,7 +210,9 @@ fn read_pairs(data: &[u8]) -> Vec<(u16, u16)> {
 }
 
 fn read_mods(data: &[u8]) -> Vec<Modulator> {
-    data.chunks_exact(10)
+    data.as_chunks::<10>()
+        .0
+        .iter()
         .map(|b| Modulator {
             src: u16_at(b, 0),
             dest: u16_at(b, 2),
@@ -262,8 +266,10 @@ fn read_sample(
         let end = end.min(frames_available);
         let start = start.min(end);
         let data = smpl[start * 2..end * 2]
-            .chunks_exact(2)
-            .map(|b| i16::from_le_bytes([b[0], b[1]]))
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|b| i16::from_le_bytes(*b))
             .collect();
         let lsb = (sm24.len() >= frames_available && frames_available > 0)
             .then(|| sm24[start..end].to_vec())
@@ -593,8 +599,8 @@ fn write_i16s(out: &mut Vec<u8>, samples: &[i16]) {
     out.reserve(samples.len() * 2);
     let mut buffer = [0u8; 8192];
     for chunk in samples.chunks(buffer.len() / 2) {
-        for (bytes, sample) in buffer.chunks_exact_mut(2).zip(chunk) {
-            bytes.copy_from_slice(&sample.to_le_bytes());
+        for (bytes, sample) in buffer.as_chunks_mut::<2>().0.iter_mut().zip(chunk) {
+            *bytes = sample.to_le_bytes();
         }
         out.extend_from_slice(&buffer[..chunk.len() * 2]);
     }
