@@ -159,11 +159,11 @@ impl App {
                                     ui.close();
                                 }
                             }
-                            Selection::Instrument(index) => {
-                                if ui.button("New preset from instrument").clicked() {
-                                    self.actions.push(Action::PresetFromInstrument(index));
-                                    ui.close();
-                                }
+                            Selection::Instrument(index)
+                                if ui.button("New preset from instrument").clicked() =>
+                            {
+                                self.actions.push(Action::PresetFromInstrument(index));
+                                ui.close();
                             }
                             _ => {}
                         }

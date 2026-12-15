@@ -6,7 +6,14 @@
     <meta name="description" content="A dirt simple SoundFont editor for SF2, SF3 and SFZ, running in your browser." />
     <title>SoundFont Editor</title>
 
-    <link data-trunk rel="rust" data-bin="soundfont-editor" data-wasm-opt="2" />
+    <!-- The extra flags are the WebAssembly features Rust turns on by default. -->
+    <link
+      data-trunk
+      rel="rust"
+      data-bin="soundfont-editor"
+      data-wasm-opt="2"
+      data-wasm-opt-params="--enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext --enable-mutable-globals --enable-multivalue --enable-reference-types"
+    />
     <base data-trunk-public-url />
     <link data-trunk rel="icon" href="assets/icon.svg" type="image/svg+xml" />
 

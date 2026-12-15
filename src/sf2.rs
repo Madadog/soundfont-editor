@@ -548,8 +548,8 @@ pub fn write(font: &SoundFont, format: Format) -> Result<Vec<u8>, String> {
     write_name(&mut shdr, "EOS");
     shdr.extend_from_slice(&[0; 26]);
 
-    let (pbag, pmod, pgen) = pzones.finish()?;
-    let (ibag, imod, igen) = izones.finish()?;
+    let [pbag, pmod, pgen] = pzones.finish()?;
+    let [ibag, imod, igen] = izones.finish()?;
 
     let mut body = Vec::new();
     riff::write_chunk(&mut body, b"phdr", &phdr);
@@ -712,12 +712,12 @@ impl ZoneWriter {
         Ok(())
     }
 
-    /// Add the terminal records and return `(bags, mods, gens)`.
-    fn finish(mut self) -> Result<(Vec<u8>, Vec<u8>, Vec<u8>), String> {
+    /// Add the terminal records and return `[bags, mods, gens]`.
+    fn finish(mut self) -> Result<[Vec<u8>; 3], String> {
         self.begin_bag()?;
         self.gens.extend_from_slice(&[0; 4]);
         self.mods.extend_from_slice(&[0; 10]);
-        Ok((self.bag, self.mods, self.gens))
+        Ok([self.bag, self.mods, self.gens])
     }
 }
 

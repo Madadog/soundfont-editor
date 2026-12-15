@@ -92,6 +92,7 @@ pub mod generator {
         pub group: &'static str,
     }
 
+    #[expect(clippy::too_many_arguments, reason = "a table row")]
     const fn def(
         id: u16,
         name: &'static str,
@@ -911,6 +912,89 @@ impl SoundFont {
             }
             self.presets.push(preset);
         }
+    }
+
+    /// Fold samples that are exact copies of an earlier one into that one,
+    /// which happens when several SFZ files share their sample files.
+    /// Returns how many samples were removed.
+    pub fn merge_identical_samples(&mut self) -> usize {
+        let count = self.samples.len();
+        let same = |a: &Sample, b: &Sample| {
+            a.name == b.name
+                && a.sample_rate == b.sample_rate
+                && a.loop_start == b.loop_start
+                && a.loop_end == b.loop_end
+                && a.original_key == b.original_key
+                && a.pitch_correction == b.pitch_correction
+                && a.kind == b.kind
+                && (a.data == b.data
+                    || (a.data.is_decoded()
+                        && b.data.is_decoded()
+                        && a.data.frames() == b.data.frames()
+                        && a.data.pcm() == b.data.pcm()))
+        };
+
+        // The earliest sample each one is a copy of, links aside.
+        let mut twin: Vec<usize> = (0..count).collect();
+        let mut by_name: std::collections::HashMap<&str, Vec<usize>> =
+            std::collections::HashMap::new();
+        for (index, sample) in self.samples.iter().enumerate() {
+            let earlier = by_name.entry(sample.name.as_str()).or_default();
+            if let Some(&found) = earlier
+                .iter()
+                .find(|&&other| same(&self.samples[other], sample))
+            {
+                twin[index] = found;
+            } else {
+                earlier.push(index);
+            }
+        }
+        // Stereo halves are only folded together with their other half.
+        let target: Vec<usize> = (0..count)
+            .map(|index| {
+                let other = twin[index];
+                let linked_alike = match (self.samples[index].link, self.samples[other].link) {
+                    (None, None) => true,
+                    (Some(a), Some(b)) => a < count && twin[a] == b,
+                    _ => false,
+                };
+                if linked_alike { other } else { index }
+            })
+            .collect();
+
+        let mut new_index = vec![0usize; count];
+        let mut kept = 0usize;
+        for index in 0..count {
+            if target[index] == index {
+                new_index[index] = kept;
+                kept += 1;
+            }
+        }
+        for index in 0..count {
+            if target[index] != index {
+                new_index[index] = new_index[target[index]];
+            }
+        }
+        if kept == count {
+            return 0;
+        }
+
+        let mut index = 0;
+        self.samples.retain(|_| {
+            index += 1;
+            target[index - 1] == index - 1
+        });
+        for sample in &mut self.samples {
+            sample.link = sample.link.and_then(|link| new_index.get(link).copied());
+        }
+        for instrument in &mut self.instruments {
+            for zone in &mut instrument.zones {
+                if let Some(&mapped) = new_index.get(zone.target) {
+                    zone.target = mapped;
+                }
+            }
+        }
+        count - kept
     }
 
     /// The first free `(bank, program)` slot.

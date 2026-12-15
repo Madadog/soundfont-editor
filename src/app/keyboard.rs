@@ -80,11 +80,7 @@ impl App {
                     }
                     ui.weak("for the computer keyboard (Z S X D C…, Q 2 W 3 E…)");
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui
-                            .button("⏹")
-                            .on_hover_text("Stop all sound")
-                            .clicked()
-                        {
+                        if ui.button("⏹").on_hover_text("Stop all sound").clicked() {
                             self.stop_all();
                             self.audio.send(crate::synth::Command::AllOff);
                         }

@@ -1,6 +1,8 @@
 //! The editors in the middle: SoundFont info, sample, instrument and preset.
 
-use egui::{Align, Button, Color32, Label, Layout, RichText, ScrollArea, Sense, Stroke, Ui, pos2, vec2};
+use egui::{
+    Align, Button, Color32, Label, Layout, RichText, ScrollArea, Sense, Stroke, Ui, pos2, vec2,
+};
 
 use super::widgets::{self, Level};
 use super::{Action, App, LoadMode, Selection};
@@ -9,7 +11,6 @@ use crate::model::{Sample, SampleKind, SoundFont, Zone, note_name};
 
 /// Column widths of the zone table.
 const W_INDEX: f32 = 30.0;
-const W_TARGET: f32 = 170.0;
 const W_KEYS: f32 = 92.0;
 const W_VELS: f32 = 76.0;
 const W_DELETE: f32 = 24.0;
@@ -60,7 +61,10 @@ impl App {
                 ui.label("A dirt simple editor for SF2, SF3 and SFZ instruments.");
                 ui.add_space(16.0);
                 if ui
-                    .add(Button::new(RichText::new("Open a SoundFont…").size(16.0)).min_size(vec2(220.0, 36.0)))
+                    .add(
+                        Button::new(RichText::new("Open a SoundFont…").size(16.0))
+                            .min_size(vec2(220.0, 36.0)),
+                    )
                     .clicked()
                 {
                     self.actions.push(Action::PickFiles(LoadMode::Open));
@@ -277,11 +281,7 @@ impl App {
                 if ui.button("⏹ Stop").clicked() {
                     actions.push(Action::Stop);
                 }
-            } else if ui
-                .button("▶ Play")
-                .on_hover_text("Space")
-                .clicked()
-            {
+            } else if ui.button("▶ Play").on_hover_text("Space").clicked() {
                 actions.push(Action::PlaySample(index));
             }
             ui.checkbox(&mut self.loop_playback, "Loop")
@@ -327,7 +327,12 @@ impl App {
         // Only needed for presets, whose zones point at instruments.
         let instrument_names: Vec<String> = match level {
             Level::Instrument => Vec::new(),
-            Level::Preset => self.font.instruments.iter().map(|i| i.name.clone()).collect(),
+            Level::Preset => self
+                .font
+                .instruments
+                .iter()
+                .map(|i| i.name.clone())
+                .collect(),
         };
 
         let SoundFont {
@@ -344,7 +349,11 @@ impl App {
                 let Some(instrument) = instruments.get_mut(index) else {
                     return;
                 };
-                (&mut instrument.name, &mut instrument.global, &mut instrument.zones)
+                (
+                    &mut instrument.name,
+                    &mut instrument.global,
+                    &mut instrument.zones,
+                )
             }
             Level::Preset => {
                 let Some(preset) = presets.get_mut(index) else {
@@ -352,10 +361,18 @@ impl App {
                 };
                 ui.horizontal(|ui| {
                     ui.label("Bank");
-                    ui.add(egui::DragValue::new(&mut preset.bank).range(0..=16383).speed(0.1))
-                        .on_hover_text("Bank 128 is for percussion");
+                    ui.add(
+                        egui::DragValue::new(&mut preset.bank)
+                            .range(0..=16383)
+                            .speed(0.1),
+                    )
+                    .on_hover_text("Bank 128 is for percussion");
                     ui.label("Program");
-                    ui.add(egui::DragValue::new(&mut preset.program).range(0..=127).speed(0.1));
+                    ui.add(
+                        egui::DragValue::new(&mut preset.program)
+                            .range(0..=127)
+                            .speed(0.1),
+                    );
                 });
                 (&mut preset.name, &mut preset.global, &mut preset.zones)
             }
@@ -497,10 +514,7 @@ impl App {
                 .on_disabled_hover_text(format!("There is no {what} to use yet"))
                 .clicked()
             {
-                let target = self
-                    .zone
-                    .and_then(|z| zones.get(z))
-                    .map_or(0, |z| z.target);
+                let target = self.zone.and_then(|z| zones.get(z)).map_or(0, |z| z.target);
                 zones.push(Zone::new(target));
                 self.zone = Some(zones.len() - 1);
             }
@@ -533,14 +547,16 @@ impl App {
         };
         let row_height = ui.spacing().interact_size.y;
         let spacing = ui.spacing().item_spacing.x;
-        let table_width = W_INDEX
-            + W_TARGET
+        let fixed_width = W_INDEX
             + W_KEYS
             + W_VELS
             + W_DELETE
             + columns.iter().map(|c| c.2).sum::<f32>()
             + spacing * (columns.len() + 4) as f32
             + 16.0;
+        // The name column takes what is left, within reason.
+        let w_target = (ui.available_width() - fixed_width).clamp(120.0, 300.0);
+        let table_width = fixed_width + w_target;
         let mut delete = None;
         let selected_zone = &mut self.zone;
         ScrollArea::horizontal()
@@ -562,7 +578,7 @@ impl App {
                             Level::Instrument => "Sample",
                             Level::Preset => "Instrument",
                         },
-                        W_TARGET,
+                        w_target,
                     );
                     heading(ui, "Keys", W_KEYS);
                     heading(ui, "Velocity", W_VELS);
@@ -580,9 +596,12 @@ impl App {
                             ui.push_id(row, |ui| {
                                 ui.horizontal(|ui| {
                                     let selected = *selected_zone == zone_index;
-                                    let label = zone_index.map_or("G".to_owned(), |i| (i + 1).to_string());
-                                    let button = ui
-                                        .add_sized([W_INDEX, row_height], Button::selectable(selected, label));
+                                    let label =
+                                        zone_index.map_or("G".to_owned(), |i| (i + 1).to_string());
+                                    let button = ui.add_sized(
+                                        [W_INDEX, row_height],
+                                        Button::selectable(selected, label),
+                                    );
                                     if button.clicked() {
                                         *selected_zone = zone_index;
                                     }
@@ -593,13 +612,22 @@ impl App {
                                     };
                                     if zone_index.is_some() {
                                         let id = ui.scope_id().with("target");
-                                        if widgets::picker(ui, id, &mut zone.target, target_count, &target_name, W_TARGET) {
+                                        if widgets::picker(
+                                            ui,
+                                            id,
+                                            &mut zone.target,
+                                            target_count,
+                                            &target_name,
+                                            w_target,
+                                        ) {
                                             *selected_zone = zone_index;
                                         }
                                     } else {
-                                        button.on_hover_text("The global zone: defaults for all other zones");
+                                        button.on_hover_text(
+                                            "The global zone: defaults for all other zones",
+                                        );
                                         ui.add_sized(
-                                            [W_TARGET, row_height],
+                                            [w_target, row_height],
                                             Label::new(RichText::new("Global zone").weak()),
                                         );
                                     }
@@ -613,14 +641,19 @@ impl App {
                                         if *id == g::OVERRIDING_ROOT_KEY && zone_index.is_some() {
                                             // Show the key that is actually in effect.
                                             fallback = fallback.filter(|k| *k >= 0).or_else(|| {
-                                                samples.get(zone.target).map(|s| i16::from(s.original_key))
+                                                samples
+                                                    .get(zone.target)
+                                                    .map(|s| i16::from(s.original_key))
                                             });
                                         }
                                         widgets::gen_cell(ui, zone, fallback, def, level, *width);
                                     }
                                     if zone_index.is_some()
                                         && ui
-                                            .add_sized([W_DELETE, row_height], Button::new("🗑").frame(false))
+                                            .add_sized(
+                                                [W_DELETE, row_height],
+                                                Button::new("🗑").frame(false),
+                                            )
                                             .on_hover_text("Remove this zone")
                                             .clicked()
                                     {
@@ -673,14 +706,17 @@ fn generator_list(ui: &mut Ui, zone: &mut Zone, inherited: Option<&Zone>, level:
             .id_salt(group)
             .default_open(group_index < 3)
             .show(ui, |ui| {
-                egui::Grid::new(group).num_columns(2).spacing([8.0, 4.0]).show(ui, |ui| {
-                    for def in defs {
-                        ui.label(def.name);
-                        let fallback = inherited.and_then(|g| g.get(def.id));
-                        widgets::gen_cell(ui, zone, fallback, def, level, 104.0);
-                        ui.end_row();
-                    }
-                });
+                egui::Grid::new(group)
+                    .num_columns(2)
+                    .spacing([8.0, 4.0])
+                    .show(ui, |ui| {
+                        for def in defs {
+                            ui.label(def.name);
+                            let fallback = inherited.and_then(|g| g.get(def.id));
+                            widgets::gen_cell(ui, zone, fallback, def, level, 104.0);
+                            ui.end_row();
+                        }
+                    });
             });
     }
 }
@@ -716,7 +752,11 @@ fn key_map(
         let shade = if black { 40 } else { 215 };
         painter.rect_filled(key_rect, 0.0, Color32::from_gray(shade));
         if key % 12 == 0 {
-            painter.vline(key_rect.left(), rect.y_range(), Stroke::new(1.0, visuals.weak_text_color().gamma_multiply(0.25)));
+            painter.vline(
+                key_rect.left(),
+                rect.y_range(),
+                Stroke::new(1.0, visuals.weak_text_color().gamma_multiply(0.25)),
+            );
             if key_width > 4.0 {
                 painter.text(
                     pos2(key_rect.left() + 2.0, map.top() + 1.0),
@@ -732,8 +772,14 @@ fn key_map(
     let accent = visuals.selection.bg_fill;
     let zone_rect = |zone: &MapZone| {
         egui::Rect::from_min_max(
-            pos2(x_of(f32::from(zone.keys.0)), y_of(f32::from(zone.vels.1) + 1.0)),
-            pos2(x_of(f32::from(zone.keys.1) + 1.0), y_of(f32::from(zone.vels.0))),
+            pos2(
+                x_of(f32::from(zone.keys.0)),
+                y_of(f32::from(zone.vels.1) + 1.0),
+            ),
+            pos2(
+                x_of(f32::from(zone.keys.1) + 1.0),
+                y_of(f32::from(zone.vels.0)),
+            ),
         )
     };
     for zone in map_zones {
@@ -747,12 +793,23 @@ fn key_map(
         painter.rect_stroke(
             zone_rect,
             2.0,
-            Stroke::new(1.0, if is_selected { visuals.strong_text_color() } else { accent }),
+            Stroke::new(
+                1.0,
+                if is_selected {
+                    visuals.strong_text_color()
+                } else {
+                    accent
+                },
+            ),
             egui::StrokeKind::Inside,
         );
         if let Some(root) = zone.root {
             let x = x_of(f32::from(root) + 0.5);
-            painter.circle_filled(pos2(x, zone_rect.bottom() - 4.0), 2.0, visuals.strong_text_color());
+            painter.circle_filled(
+                pos2(x, zone_rect.bottom() - 4.0),
+                2.0,
+                visuals.strong_text_color(),
+            );
         }
     }
     if map_zones.is_empty() {
@@ -773,7 +830,9 @@ fn key_map(
     let hits = |key: u8, velocity: u8| -> Vec<usize> {
         map_zones
             .iter()
-            .filter(|z| (z.keys.0..=z.keys.1).contains(&key) && (z.vels.0..=z.vels.1).contains(&velocity))
+            .filter(|z| {
+                (z.keys.0..=z.keys.1).contains(&key) && (z.vels.0..=z.vels.1).contains(&velocity)
+            })
             .map(|z| z.index)
             .collect()
     };
@@ -785,7 +844,9 @@ fn key_map(
     {
         let (key, velocity) = at(pos);
         held = Some((key, velocity));
-        if response.drag_started() || response.is_pointer_button_down_on() && ui.input(|i| i.pointer.any_pressed()) {
+        if response.drag_started()
+            || response.is_pointer_button_down_on() && ui.input(|i| i.pointer.any_pressed())
+        {
             // Clicking again where zones overlap walks through them.
             let hits = hits(key, velocity);
             let next = selected
@@ -818,7 +879,7 @@ fn spread_across_keys(zones: &mut [Zone], global: &Zone, samples: &[Sample]) {
             .or_else(|| samples.get(zone.target).map(|s| i32::from(s.original_key)))
             .unwrap_or(60)
     };
-    let mut roots: Vec<i32> = zones.iter().map(|z| root_of(z)).collect();
+    let mut roots: Vec<i32> = zones.iter().map(&root_of).collect();
     roots.sort_unstable();
     roots.dedup();
     for zone in zones.iter_mut() {

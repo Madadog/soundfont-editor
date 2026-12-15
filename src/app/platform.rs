@@ -39,6 +39,10 @@ mod native {
     use super::{Future, InputFile, SaveTarget};
 
     /// Run a future to completion on a background thread.
+    pub fn set_title(ctx: &egui::Context, title: &str) {
+        ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.to_owned()));
+    }
+
     pub fn spawn(future: impl Future<Output = ()> + Send + 'static) {
         std::thread::spawn(move || pollster::block_on(future));
     }
@@ -108,7 +112,10 @@ mod native {
         }
     }
 
-    pub async fn write_files(target: &SaveTarget, files: Vec<(String, Vec<u8>)>) -> Result<(), String> {
+    pub async fn write_files(
+        target: &SaveTarget,
+        files: Vec<(String, Vec<u8>)>,
+    ) -> Result<(), String> {
         let SaveTarget::Folder(folder) = target else {
             return Err("expected a folder".to_owned());
         };
@@ -156,14 +163,18 @@ mod web {
     use wasm_bindgen::closure::Closure;
     use wasm_bindgen_futures::JsFuture;
 
+    pub fn set_title(_ctx: &egui::Context, title: &str) {
+        if let Some(document) = web_sys::window().and_then(|window| window.document()) {
+            document.set_title(title);
+        }
+    }
+
     pub fn spawn(future: impl Future<Output = ()> + 'static) {
         wasm_bindgen_futures::spawn_local(future);
     }
 
     fn js_error(value: JsValue) -> String {
-        value
-            .as_string()
-            .unwrap_or_else(|| format!("{value:?}"))
+        value.as_string().unwrap_or_else(|| format!("{value:?}"))
     }
 
     /// Give the browser a chance to repaint and handle input.
@@ -247,7 +258,10 @@ mod web {
         download(name, &bytes).map_err(js_error)
     }
 
-    pub async fn write_files(target: &SaveTarget, files: Vec<(String, Vec<u8>)>) -> Result<(), String> {
+    pub async fn write_files(
+        target: &SaveTarget,
+        files: Vec<(String, Vec<u8>)>,
+    ) -> Result<(), String> {
         let bytes = crate::import::zip_files(&files)?;
         write_file(target, bytes).await
     }

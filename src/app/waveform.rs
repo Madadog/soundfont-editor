@@ -81,7 +81,8 @@ impl WaveformView {
             let (scroll, zoom) = ui.input(|i| (i.smooth_scroll_delta(), i.zoom_delta()));
             let factor = f64::from(zoom) * (f64::from(scroll.y) * 0.005).exp();
             if factor != 1.0 {
-                let anchor = start + (end - start) * f64::from((pointer.x - rect.left()) / rect.width());
+                let anchor =
+                    start + (end - start) * f64::from((pointer.x - rect.left()) / rect.width());
                 let min_span = f64::from(rect.width()) / 16.0;
                 let span = ((end - start) / factor).clamp(min_span.min(total), total);
                 let t = (anchor - start) / (end - start);
@@ -95,7 +96,8 @@ impl WaveformView {
             }
         }
         if response.dragged() {
-            let shift = -f64::from(response.drag_delta().x) * (end - start) / f64::from(rect.width());
+            let shift =
+                -f64::from(response.drag_delta().x) * (end - start) / f64::from(rect.width());
             start += shift;
             end += shift;
         }
@@ -125,7 +127,11 @@ impl WaveformView {
                 painter.rect_filled(loop_rect, 0.0, loop_color.gamma_multiply(0.15));
             }
         }
-        painter.hline(rect.x_range(), mid, Stroke::new(1.0, visuals.weak_text_color().gamma_multiply(0.4)));
+        painter.hline(
+            rect.x_range(),
+            mid,
+            Stroke::new(1.0, visuals.weak_text_color().gamma_multiply(0.4)),
+        );
 
         // The waveform itself.
         let pcm = &sample.data.pcm().data;
@@ -146,7 +152,8 @@ impl WaveformView {
                 let from = to_frame(x).max(0.0) as usize;
                 let to = (to_frame(x + column_width).max(0.0) as usize).max(from + 1);
                 let (lo, hi) = self.extremes(pcm, from, to);
-                let (mut top, mut bottom) = (mid - f32::from(hi) * scale, mid - f32::from(lo) * scale);
+                let (mut top, mut bottom) =
+                    (mid - f32::from(hi) * scale, mid - f32::from(lo) * scale);
                 // Keep neighbouring columns connected.
                 if let Some((prev_top, prev_bottom)) = previous {
                     top = top.min(prev_bottom);
@@ -177,14 +184,21 @@ impl WaveformView {
         // Loop markers, which can be dragged by their handles.
         let marker = |frame: &mut u32, min: u32, max: u32, label: &str, id: &str| {
             let x = to_x(f64::from(*frame));
-            let handle = Rect::from_center_size(pos2(x, rect.center().y), vec2(11.0, rect.height()));
+            let handle =
+                Rect::from_center_size(pos2(x, rect.center().y), vec2(11.0, rect.height()));
             let response = ui
-                .interact(handle.intersect(rect), ui.scope_id().with(id), Sense::drag())
+                .interact(
+                    handle.intersect(rect),
+                    ui.scope_id().with(id),
+                    Sense::drag(),
+                )
                 .on_hover_and_drag_cursor(CursorIcon::ResizeHorizontal);
             if response.dragged()
                 && let Some(pointer) = response.interact_pointer_pos()
             {
-                let target = to_frame(pointer.x).round().clamp(f64::from(min), f64::from(max));
+                let target = to_frame(pointer.x)
+                    .round()
+                    .clamp(f64::from(min), f64::from(max));
                 *frame = target as u32;
             }
             if rect.x_range().contains(x) {
@@ -205,14 +219,30 @@ impl WaveformView {
         };
         if has_loop {
             let (loop_start, loop_end) = (sample.loop_start, sample.loop_end);
-            marker(&mut sample.loop_start, 0, loop_end.saturating_sub(1), "▶", "loop_start");
-            marker(&mut sample.loop_end, loop_start + 1, frames as u32, "◀", "loop_end");
+            marker(
+                &mut sample.loop_start,
+                0,
+                loop_end.saturating_sub(1),
+                "▶",
+                "loop_start",
+            );
+            marker(
+                &mut sample.loop_end,
+                loop_start + 1,
+                frames as u32,
+                "◀",
+                "loop_end",
+            );
         }
 
         if let Some(playhead) = playhead {
             let x = to_x(playhead as f64);
             if rect.x_range().contains(x) {
-                painter.vline(x, rect.y_range(), Stroke::new(1.5, visuals.strong_text_color()));
+                painter.vline(
+                    x,
+                    rect.y_range(),
+                    Stroke::new(1.5, visuals.strong_text_color()),
+                );
             }
         }
 

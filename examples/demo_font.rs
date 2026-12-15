@@ -8,7 +8,8 @@ use soundfont_editor::sf2::{self, Format};
 use soundfont_editor::{demo, sfz};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let folder = std::path::PathBuf::from(std::env::args().nth(1).unwrap_or_else(|| ".".to_owned()));
+    let folder =
+        std::path::PathBuf::from(std::env::args().nth(1).unwrap_or_else(|| ".".to_owned()));
     let font = demo::font();
     std::fs::create_dir_all(&folder)?;
     std::fs::write(folder.join("demo.sf2"), sf2::write(&font, Format::Sf2)?)?;

@@ -73,13 +73,22 @@ pub enum Command {
 }
 
 /// State the audio thread shares with the UI.
-#[derive(Default)]
 pub struct Shared {
     pub active_voices: AtomicUsize,
     /// Position (in frames) of the most recent voice of the watched note, or -1.
     pub playhead: AtomicI64,
     /// Peak output level of the last block, as `f32` bits.
     pub peak: AtomicU32,
+}
+
+impl Default for Shared {
+    fn default() -> Self {
+        Self {
+            active_voices: AtomicUsize::new(0),
+            playhead: AtomicI64::new(-1),
+            peak: AtomicU32::new(0),
+        }
+    }
 }
 
 /// The note id whose position is published in [`Shared::playhead`].

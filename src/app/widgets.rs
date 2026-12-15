@@ -216,12 +216,7 @@ pub fn key_drag(ui: &mut Ui, key: &mut u8, width: f32) -> Response {
 
 /// An optional `(low, high)` range. Unset ranges are drawn dimmed and mean
 /// "everything". Returns whether it changed.
-pub fn range_cell(
-    ui: &mut Ui,
-    range: &mut Option<(u8, u8)>,
-    keys: bool,
-    width: f32,
-) -> bool {
+pub fn range_cell(ui: &mut Ui, range: &mut Option<(u8, u8)>, keys: bool, width: f32) -> bool {
     let (mut lo, mut hi) = range.unwrap_or((0, 127));
     let mut changed = false;
     let response = ui
@@ -314,8 +309,8 @@ pub fn picker(
                 .show_rows(ui, row_height, matches.len(), |ui, rows| {
                     ui.with_layout(egui::Layout::top_down_justified(egui::Align::LEFT), |ui| {
                         for index in &matches[rows] {
-                            let button =
-                                egui::Button::selectable(*index == *current, name(*index)).truncate();
+                            let button = egui::Button::selectable(*index == *current, name(*index))
+                                .truncate();
                             if ui.add(button).clicked() {
                                 *current = *index;
                                 picked = true;

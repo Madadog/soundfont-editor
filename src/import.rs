@@ -50,6 +50,34 @@ impl FileSource for Chain<'_> {
     }
 }
 
+/// Split a `"BBB-PPP Name"` file name, as the SFZ export writes them, into
+/// bank, program and name.
+fn slot_from_name(name: &str) -> Option<(u16, u16, &str)> {
+    let (slot, rest) = name.split_once(' ')?;
+    let (bank, program) = slot.split_once('-')?;
+    if bank.len() != 3 || program.len() != 3 || rest.trim().is_empty() {
+        return None;
+    }
+    let bank: u16 = bank.parse().ok()?;
+    let program: u16 = program.parse().ok()?;
+    (bank <= 128 && program <= 127).then_some((bank, program, rest.trim()))
+}
+
+/// Read one SFZ file as a SoundFont with a single preset.
+fn read_sfz(text: &str, name: &str, files: &dyn FileSource) -> (SoundFont, Vec<String>) {
+    match slot_from_name(name) {
+        Some((bank, program, name)) => {
+            let (mut font, warnings) = sfz::read(text, name, files);
+            for preset in &mut font.presets {
+                preset.bank = bank;
+                preset.program = program;
+            }
+            (font, warnings)
+        }
+        None => sfz::read(text, name, files),
+    }
+}
+
 /// Guess the root key from a file name ending in a note, like `Piano_F#3`.
 pub fn key_from_name(name: &str) -> Option<u8> {
     let token = name
@@ -72,12 +100,14 @@ pub fn load(files: Vec<InputFile>) -> Result<Loaded, String> {
     let mut sfz_on_disk: Vec<InputFile> = Vec::new();
     let mut pool = MemoryFiles::new();
     let mut errors = Vec::new();
+    let mut archive_name: Option<String> = None;
 
     for file in files {
         match extension(&file.name).as_str() {
             "sf2" | "sf3" => fonts.push(file),
             "sfz" if file.path.is_some() => sfz_on_disk.push(file),
             "zip" => {
+                archive_name.get_or_insert_with(|| stem(&file.name).to_owned());
                 if let Err(err) = unzip(&file, &mut pool, &mut fonts) {
                     errors.push(format!("{}: {err}", file.name));
                 }
@@ -132,9 +162,10 @@ pub fn load(files: Vec<InputFile>) -> Result<Loaded, String> {
         let source = Chain(vec![&dir, &pool]);
         #[cfg(target_arch = "wasm32")]
         let source = Chain(vec![&pool]);
-        let (part, mut part_warnings) = sfz::read(&text, stem(&file.name), &source);
+        let (part, mut part_warnings) = read_sfz(&text, stem(&file.name), &source);
         warnings.append(&mut part_warnings);
-        merge(part, stem(&file.name), &mut font);
+        let part_name = part.info.name.clone();
+        merge(part, &part_name, &mut font);
     }
 
     for path in pool.with_extension("sfz") {
@@ -142,9 +173,10 @@ pub fn load(files: Vec<InputFile>) -> Result<Loaded, String> {
             continue;
         };
         let text = String::from_utf8_lossy(bytes);
-        let (part, mut part_warnings) = sfz::read(&text, stem(&path), &pool.relative_to(&path));
+        let (part, mut part_warnings) = read_sfz(&text, stem(&path), &pool.relative_to(&path));
         warnings.append(&mut part_warnings);
-        merge(part, stem(&path), &mut font);
+        let part_name = part.info.name.clone();
+        merge(part, &part_name, &mut font);
     }
 
     let is_font = loaded > 0;
@@ -180,6 +212,14 @@ pub fn load(files: Vec<InputFile>) -> Result<Loaded, String> {
     warnings.extend(errors);
     if loaded != 1 {
         origin = None;
+        // SFZ files that share sample files each brought their own copies.
+        font.merge_identical_samples();
+        if let Some(archive) = archive_name
+            && loaded > 1
+        {
+            font.info.name.clone_from(&archive);
+            name = Some(archive);
+        }
     }
 
     Ok(Loaded {
@@ -191,9 +231,12 @@ pub fn load(files: Vec<InputFile>) -> Result<Loaded, String> {
     })
 }
 
-fn unzip(file: &InputFile, pool: &mut MemoryFiles, fonts: &mut Vec<InputFile>) -> Result<(), String> {
-    let mut archive =
-        zip::ZipArchive::new(Cursor::new(&file.bytes)).map_err(|e| e.to_string())?;
+fn unzip(
+    file: &InputFile,
+    pool: &mut MemoryFiles,
+    fonts: &mut Vec<InputFile>,
+) -> Result<(), String> {
+    let mut archive = zip::ZipArchive::new(Cursor::new(&file.bytes)).map_err(|e| e.to_string())?;
     for index in 0..archive.len() {
         let mut entry = archive.by_index(index).map_err(|e| e.to_string())?;
         if entry.is_dir() {
@@ -223,8 +266,8 @@ fn unzip(file: &InputFile, pool: &mut MemoryFiles, fonts: &mut Vec<InputFile>) -
 pub fn zip_files(files: &[(String, Vec<u8>)]) -> Result<Vec<u8>, String> {
     let capacity = files.iter().map(|(n, d)| n.len() + d.len() + 128).sum();
     let mut writer = zip::ZipWriter::new(Cursor::new(Vec::with_capacity(capacity)));
-    let options = zip::write::SimpleFileOptions::default()
-        .compression_method(zip::CompressionMethod::Stored);
+    let options =
+        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
     for (name, data) in files {
         writer
             .start_file(name.as_str(), options)
@@ -287,11 +330,29 @@ mod tests {
         assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
         assert_eq!(loaded.font.presets.len(), 2);
         assert_eq!(loaded.font.instruments.len(), 2);
-        // Presets that collide are moved to a free program number.
-        assert_ne!(
-            (loaded.font.presets[0].bank, loaded.font.presets[0].program),
-            (loaded.font.presets[1].bank, loaded.font.presets[1].program)
-        );
+        assert_eq!(loaded.name, "export");
+        // Bank and program come back from the file names.
+        for preset in &font.presets {
+            assert!(
+                loaded.font.presets.iter().any(|p| p.bank == preset.bank
+                    && p.program == preset.program
+                    && p.name == preset.name),
+                "{} is missing",
+                preset.name
+            );
+        }
+
+        // Samples shared between SFZ files are only kept once.
+        let demo = crate::demo::font();
+        let zipped = zip_files(&sfz::write(&demo)).expect("zips");
+        let loaded = load(vec![input("demo.zip", zipped)]).expect("loads");
+        assert_eq!(loaded.font.presets.len(), demo.presets.len());
+        assert_eq!(loaded.font.samples.len(), demo.samples.len());
+        for instrument in &loaded.font.instruments {
+            for zone in &instrument.zones {
+                assert!(zone.target < loaded.font.samples.len());
+            }
+        }
 
         // Loose files, as dropped onto the web version.
         let loose: Vec<InputFile> = files
@@ -301,7 +362,7 @@ mod tests {
             .collect();
         let loaded = load(loose).expect("loads");
         assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
-        assert_eq!(loaded.name, "000-000 Grand Piano");
+        assert_eq!(loaded.name, "Grand Piano");
         assert_eq!(loaded.font.instruments[0].zones.len(), 3);
     }
 

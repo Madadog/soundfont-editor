@@ -115,7 +115,11 @@ fn melodic(
         let sample_name = format!("{name} {}", crate::model::note_name(*key));
         font.samples.push(looped(&sample_name, *key, wave));
         let mut zone = Zone::new(font.samples.len() - 1);
-        let low = if i == 0 { 0 } else { (keys[i - 1] + key) / 2 + 1 };
+        let low = if i == 0 {
+            0
+        } else {
+            (keys[i - 1] + key) / 2 + 1
+        };
         let high = keys.get(i + 1).map_or(127, |next| (key + next) / 2);
         zone.key_range = Some((low, high));
         instrument.zones.push(zone);
@@ -146,11 +150,17 @@ pub fn font() -> SoundFont {
         ..SoundFont::default()
     };
 
-    let keys = melodic(&mut font, "Soft Keys", keys_wave, &[36, 48, 60, 72, 84], |zone| {
-        zone.set(g::DECAY_VOL_ENV, Some(2400));
-        zone.set(g::SUSTAIN_VOL_ENV, Some(400));
-        zone.set(g::RELEASE_VOL_ENV, Some(-1800));
-    });
+    let keys = melodic(
+        &mut font,
+        "Soft Keys",
+        keys_wave,
+        &[36, 48, 60, 72, 84],
+        |zone| {
+            zone.set(g::DECAY_VOL_ENV, Some(2400));
+            zone.set(g::SUSTAIN_VOL_ENV, Some(400));
+            zone.set(g::RELEASE_VOL_ENV, Some(-1800));
+        },
+    );
     let lead = melodic(&mut font, "Saw Lead", saw_wave, &[48, 60, 72], |zone| {
         zone.set(g::ATTACK_VOL_ENV, Some(-5000));
         zone.set(g::RELEASE_VOL_ENV, Some(-3000));
@@ -158,13 +168,19 @@ pub fn font() -> SoundFont {
         zone.set(g::VIB_LFO_TO_PITCH, Some(12));
         zone.set(g::DELAY_VIB_LFO, Some(-1500));
     });
-    let bass = melodic(&mut font, "Square Bass", square_wave, &[28, 40, 52], |zone| {
-        zone.set(g::DECAY_VOL_ENV, Some(600));
-        zone.set(g::SUSTAIN_VOL_ENV, Some(120));
-        zone.set(g::RELEASE_VOL_ENV, Some(-4000));
-        zone.set(g::INITIAL_FILTER_FC, Some(8400));
-        zone.set(g::INITIAL_FILTER_Q, Some(60));
-    });
+    let bass = melodic(
+        &mut font,
+        "Square Bass",
+        square_wave,
+        &[28, 40, 52],
+        |zone| {
+            zone.set(g::DECAY_VOL_ENV, Some(600));
+            zone.set(g::SUSTAIN_VOL_ENV, Some(120));
+            zone.set(g::RELEASE_VOL_ENV, Some(-4000));
+            zone.set(g::INITIAL_FILTER_FC, Some(8400));
+            zone.set(g::INITIAL_FILTER_Q, Some(60));
+        },
+    );
     // A wide pad: the keys sample twice, detuned and panned apart.
     let pad = {
         let source = font.instruments[keys].clone();
@@ -252,7 +268,11 @@ mod tests {
             let actual = periods * f64::from(RATE) / f64::from(sample.loop_end);
             let cents = 1200.0 * (actual / frequency(sample.original_key)).log2()
                 + f64::from(sample.pitch_correction);
-            assert!(cents.abs() < 1.0, "{} is off by {cents:.2} cents", sample.name);
+            assert!(
+                cents.abs() < 1.0,
+                "{} is off by {cents:.2} cents",
+                sample.name
+            );
         }
         // And it survives being saved in both formats.
         for format in [Format::Sf2, Format::Sf3 { quality: 0.4 }] {

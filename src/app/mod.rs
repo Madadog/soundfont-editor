@@ -219,9 +219,9 @@ pub struct App {
 }
 
 impl App {
-    pub fn new(_cc: &eframe::CreationContext<'_>) -> Self {
+    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         let (sender, receiver) = channel();
-        Self {
+        let app = Self {
             font: SoundFont::default(),
             saved: SoundFont::default(),
             modified: false,
@@ -251,7 +251,31 @@ impl App {
             quit_confirmed: false,
             title: String::new(),
             waveform: waveform::WaveformView::default(),
+        };
+
+        // Files given on the command line, as "Open with" does.
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let paths: Vec<std::path::PathBuf> =
+                std::env::args_os().skip(1).map(Into::into).collect();
+            if !paths.is_empty() {
+                let send = app.send_when_done(&cc.egui_ctx);
+                platform::spawn(async move {
+                    let mut files = Vec::new();
+                    for path in &paths {
+                        read_dropped(path, &mut files, 0);
+                    }
+                    send(Event::Loaded {
+                        result: import::load(files),
+                        mode: LoadMode::Open,
+                    });
+                });
+            }
         }
+        #[cfg(target_arch = "wasm32")]
+        let _ = cc;
+
+        app
     }
 
     // ------------------------------------------------------------------------
@@ -273,7 +297,12 @@ impl App {
             {
                 self.target = Some(SaveTarget::File(_path));
             }
-        } else if self.font.samples.iter().any(|s| s.data.source_ogg().is_some()) {
+        } else if self
+            .font
+            .samples
+            .iter()
+            .any(|s| s.data.source_ogg().is_some())
+        {
             self.format = SaveKind::Sf3;
         }
         self.search.clear();
@@ -353,10 +382,12 @@ impl App {
                 let Some(_) = self.font.instruments.get(index) else {
                     return;
                 };
-                self.font.samples.extend(loaded.font.samples.into_iter().map(|mut s| {
-                    s.link = s.link.map(|l| l + first);
-                    s
-                }));
+                self.font
+                    .samples
+                    .extend(loaded.font.samples.into_iter().map(|mut s| {
+                        s.link = s.link.map(|l| l + first);
+                        s
+                    }));
                 let instrument = &mut self.font.instruments[index];
                 self.zone = Some(instrument.zones.len());
                 for sample in first..self.font.samples.len() {
@@ -442,7 +473,10 @@ impl App {
     }
 
     fn pick_files(&mut self, mode: LoadMode, ctx: &egui::Context) {
-        let audio_only = matches!(mode, LoadMode::IntoInstrument(_) | LoadMode::ReplaceSample(_));
+        let audio_only = matches!(
+            mode,
+            LoadMode::IntoInstrument(_) | LoadMode::ReplaceSample(_)
+        );
         let mut extensions: Vec<&str> = codec::AUDIO_EXTENSIONS.to_vec();
         let filter = if audio_only {
             "Audio files"
@@ -507,8 +541,12 @@ impl App {
         });
         let pick = match (&target, kind) {
             (Some(_), _) => None,
-            (None, SaveKind::Sf2) => Some(platform::pick_save_file(&self.name, "SoundFont 2", "sf2")),
-            (None, SaveKind::Sf3) => Some(platform::pick_save_file(&self.name, "SoundFont 3", "sf3")),
+            (None, SaveKind::Sf2) => {
+                Some(platform::pick_save_file(&self.name, "SoundFont 2", "sf2"))
+            }
+            (None, SaveKind::Sf3) => {
+                Some(platform::pick_save_file(&self.name, "SoundFont 3", "sf3"))
+            }
             (None, SaveKind::Sfz) => Some(platform::pick_save_folder(&self.name)),
         };
         let send = self.send_when_done(ctx);
@@ -854,7 +892,11 @@ impl App {
         };
         let mut zones = Vec::new();
         let mut members = vec![index];
-        members.extend(sample.link.filter(|l| *l != index && *l < self.font.samples.len()));
+        members.extend(
+            sample
+                .link
+                .filter(|l| *l != index && *l < self.font.samples.len()),
+        );
         for member in members {
             let sample = &self.font.samples[member];
             let mut zone = Zone::new(member);
@@ -906,7 +948,8 @@ impl App {
         let editing_text = ctx.text_edit_focused();
         let (undo, redo, open, save) = ctx.input_mut(|i| {
             // Redo first: its shortcut contains the one for undo.
-            let redo = !editing_text && (i.consume_shortcut(&REDO) || i.consume_shortcut(&REDO_ALT));
+            let redo =
+                !editing_text && (i.consume_shortcut(&REDO) || i.consume_shortcut(&REDO_ALT));
             let undo = !editing_text && i.consume_shortcut(&UNDO);
             (
                 undo,
@@ -1045,7 +1088,9 @@ impl App {
                     ui.separator();
                     if ui
                         .button("Remove unused")
-                        .on_hover_text("Remove instruments no preset uses and samples no instrument uses")
+                        .on_hover_text(
+                            "Remove instruments no preset uses and samples no instrument uses",
+                        )
                         .clicked()
                     {
                         let (samples, instruments) = self.font.remove_unused();
@@ -1149,11 +1194,13 @@ impl App {
                 }
                 Dialog::Message { title, lines } => {
                     ui.heading(title);
-                    egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
-                        for line in lines {
-                            ui.label(line);
-                        }
-                    });
+                    egui::ScrollArea::vertical()
+                        .max_height(300.0)
+                        .show(ui, |ui| {
+                            for line in lines {
+                                ui.label(line);
+                            }
+                        });
                     ui.add_space(8.0);
                     if ui.button("OK").clicked() {
                         keep = false;
@@ -1252,7 +1299,7 @@ impl eframe::App for App {
             if self.modified { " •" } else { "" }
         );
         if title != self.title {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
+            platform::set_title(&ctx, &title);
             self.title = title;
         }
     }
